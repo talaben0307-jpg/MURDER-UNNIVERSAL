@@ -1,12 +1,15 @@
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 local CoreGui = game:GetService("CoreGui")
 local VirtualInputManager = game:GetService("VirtualInputManager")
 
 local LocalPlayer = Players.LocalPlayer
 if not LocalPlayer then return end
+
+local VALID_KEY = "0946"
 
 local function GetGuiRoot()
 	local ok, hui = pcall(function() return gethui() end)
@@ -24,6 +27,7 @@ end
 
 local State = {
 	Alive = true,
+	Unlocked = false,
 	Conns = {},
 	Guis = {},
 
@@ -35,13 +39,24 @@ local State = {
 	TriggerEnabled = false,
 	TriggerTeamCheck = true,
 
+	NormalHitEnabled = false,
+	NormalHitTeamCheck = true,
+	NormalHitRange = 12,
+	NormalHitDelay = 0.08,
+	LastNormalHit = 0,
+
 	ESPEnabled = false,
+	ESPHighlight = true,
 	ESPBox = true,
 	ESPCorner = true,
 	ESPTracer = true,
 	ESPTeamCheck = true,
-	ESPColor = Color3.fromRGB(255, 115, 15),
+	ESPMinDist = 0,
+	ESPMaxDist = 700,
+	ThemeColor = Color3.fromRGB(0, 240, 255),
+	AccentColor = Color3.fromRGB(255, 0, 140),
 	Drawings = {},
+	Highlights = {},
 
 	FOVEnabled = false,
 	ShowFOV = true,
@@ -51,6 +66,9 @@ local State = {
 	FOVSmooth = 0.25,
 	FOVOnlyShiftOrFP = true,
 	LockedTarget = nil,
+
+	SelectedTPPlayer = nil,
+	TPBehindDist = 4,
 
 	NoclipEnabled = false,
 
@@ -84,6 +102,13 @@ local function GetChar(plr)
 	local hrp = char:FindFirstChild("HumanoidRootPart")
 	local head = char:FindFirstChild("Head")
 	return char, hum, hrp, head
+end
+
+local function GetDistanceToPlayer(plr)
+	local _, _, myHRP = GetChar(LocalPlayer)
+	local _, _, theirHRP = GetChar(plr)
+	if not myHRP or not theirHRP then return math.huge end
+	return (myHRP.Position - theirHRP.Position).Magnitude
 end
 
 local function IsInShiftLockOrFirstPerson(cam)
@@ -138,10 +163,6 @@ local function RestoreHeadHitbox(head)
 		end)
 		State.HitboxOriginal[head] = nil
 	end
-	local box = head:FindFirstChild("PvPHeadBox")
-	if box then
-		pcall(function() box:Destroy() end)
-	end
 	local sel = head:FindFirstChild("PvPHeadSel")
 	if sel then
 		pcall(function() sel:Destroy() end)
@@ -184,7 +205,7 @@ local function UpdateSingleHeadHitbox(plr)
 			sel.LineThickness = 0.035
 			sel.Parent = head
 		end
-		sel.Color3 = State.ESPColor
+		sel.Color3 = State.ThemeColor
 		sel.Transparency = 0.1
 	elseif sel then
 		pcall(function() sel:Destroy() end)
@@ -200,6 +221,35 @@ local function RefreshAllHitboxes()
 			RestoreHeadHitbox(head)
 		end
 	end
+end
+
+local function RemoveHighlight(plr)
+	local hl = State.Highlights[plr]
+	if hl then
+		pcall(function() hl:Destroy() end)
+		State.Highlights[plr] = nil
+	end
+end
+
+local function UpdateHighlight(plr, char, show)
+	if not show or not char or not State.ESPHighlight then
+		RemoveHighlight(plr)
+		return
+	end
+	local hl = State.Highlights[plr]
+	if not hl or not hl.Parent or hl.Adornee ~= char then
+		RemoveHighlight(plr)
+		hl = Instance.new("Highlight")
+		hl.Name = "CyberESP_HL"
+		hl.Adornee = char
+		hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+		hl.FillTransparency = 0.72
+		hl.OutlineTransparency = 0.05
+		hl.Parent = GuiRoot
+		State.Highlights[plr] = hl
+	end
+	hl.FillColor = State.ThemeColor
+	hl.OutlineColor = State.AccentColor
 end
 
 local function CreatePlayerDrawing(plr)
@@ -330,11 +380,37 @@ local function IsPartUnderCenter(cam, center, targetChar)
 	return false
 end
 
-local function FireTriggerImmediate()
+local function TriggerClickAction()
 	pcall(function()
 		VirtualInputManager:SendMouseButtonEvent(0, 0, 0, true, game, 0)
 		VirtualInputManager:SendMouseButtonEvent(0, 0, 0, false, game, 0)
 	end)
+end
+
+local function PerformNormalHitStep()
+	local myChar, myHum, myHRP = GetChar(LocalPlayer)
+	if not myChar or not myHum or myHum.Health <= 0 or not myHRP then return end
+
+	local tool = myChar:FindFirstChildOfClass("Tool")
+	if tool then
+		pcall(function() tool:Activate() end)
+	end
+	TriggerClickAction()
+end
+
+local function TeleportBehindTarget(plr)
+	if not plr or plr == LocalPlayer then return false end
+	local _, myHum, myHRP = GetChar(LocalPlayer)
+	local targetChar, targetHum, targetHRP = GetChar(plr)
+	if not myHum or myHum.Health <= 0 or not myHRP then return false end
+	if not targetChar or not targetHum or targetHum.Health <= 0 or not targetHRP then return false end
+
+	local backPos = targetHRP.Position - (targetHRP.CFrame.LookVector * math.max(1.5, State.TPBehindDist))
+	local lookCFrame = CFrame.lookAt(backPos, targetHRP.Position)
+	pcall(function()
+		myHRP.CFrame = lookCFrame
+	end)
+	return true
 end
 
 local function LoadInfiniteYield()
@@ -349,10 +425,10 @@ local function LoadInfiniteYield()
 end
 
 local ScreenGui = Instance.new("ScreenGui")
-ScreenGui.Name = "PvPAssistGui"
+ScreenGui.Name = "CyberPvPHubGui"
 ScreenGui.ResetOnSpawn = false
 ScreenGui.IgnoreGuiInset = true
-ScreenGui.DisplayOrder = 150
+ScreenGui.DisplayOrder = 200
 ScreenGui.Parent = GuiRoot
 table.insert(State.Guis, ScreenGui)
 
@@ -367,25 +443,162 @@ FOVCorner.Parent = FOVCircle
 
 local FOVStroke = Instance.new("UIStroke")
 FOVStroke.Thickness = 1.6
-FOVStroke.Color = State.ESPColor
+FOVStroke.Color = State.ThemeColor
 FOVStroke.Parent = FOVCircle
+
+local ToggleBtn = Instance.new("TextButton")
+ToggleBtn.Size = UDim2.fromOffset(50, 50)
+ToggleBtn.Position = UDim2.new(0, 16, 0.5, -25)
+ToggleBtn.BackgroundColor3 = Color3.fromRGB(10, 12, 20)
+ToggleBtn.Text = "ZLX"
+ToggleBtn.Font = Enum.Font.GothamBlack
+ToggleBtn.TextSize = 13
+ToggleBtn.TextColor3 = Color3.fromRGB(245, 250, 255)
+ToggleBtn.AutoButtonColor = false
+ToggleBtn.Active = true
+ToggleBtn.Draggable = true
+ToggleBtn.Visible = false
+ToggleBtn.Parent = ScreenGui
+Instance.new("UICorner", ToggleBtn).CornerRadius = UDim.new(0, 10)
+local ToggleStroke = Instance.new("UIStroke")
+ToggleStroke.Thickness = 1.6
+ToggleStroke.Color = State.ThemeColor
+ToggleStroke.Parent = ToggleBtn
+
+local KeyFrame = Instance.new("Frame")
+KeyFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+KeyFrame.Size = UDim2.fromOffset(380, 210)
+KeyFrame.Position = UDim2.fromScale(0.5, 0.5)
+KeyFrame.BackgroundColor3 = Color3.fromRGB(10, 12, 20)
+KeyFrame.BorderSizePixel = 0
+KeyFrame.ClipsDescendants = true
+KeyFrame.Parent = ScreenGui
+Instance.new("UICorner", KeyFrame).CornerRadius = UDim.new(0, 10)
+local KeyStroke = Instance.new("UIStroke")
+KeyStroke.Thickness = 1.6
+KeyStroke.Color = State.ThemeColor
+KeyStroke.Parent = KeyFrame
+
+local KeyGrad = Instance.new("UIGradient")
+KeyGrad.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Color3.fromRGB(14, 18, 30)),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(9, 10, 18)),
+})
+KeyGrad.Rotation = 135
+KeyGrad.Parent = KeyFrame
+
+local KeyTopBar = Instance.new("Frame")
+KeyTopBar.Size = UDim2.new(1, 0, 0, 38)
+KeyTopBar.BackgroundColor3 = Color3.fromRGB(16, 20, 34)
+KeyTopBar.BorderSizePixel = 0
+KeyTopBar.Parent = KeyFrame
+
+local KeyAccentLine = Instance.new("Frame")
+KeyAccentLine.Size = UDim2.new(1, 0, 0, 2)
+KeyAccentLine.Position = UDim2.new(0, 0, 1, -2)
+KeyAccentLine.BackgroundColor3 = State.AccentColor
+KeyAccentLine.BorderSizePixel = 0
+KeyAccentLine.Parent = KeyTopBar
+
+local KeyTitle = Instance.new("TextLabel")
+KeyTitle.Size = UDim2.new(1, -50, 1, 0)
+KeyTitle.Position = UDim2.new(0, 14, 0, 0)
+KeyTitle.BackgroundTransparency = 1
+KeyTitle.Font = Enum.Font.GothamBlack
+KeyTitle.TextSize = 13
+KeyTitle.TextColor3 = Color3.fromRGB(245, 250, 255)
+KeyTitle.TextXAlignment = Enum.TextXAlignment.Left
+KeyTitle.Text = "CYBERPUNK KEY SYSTEM"
+KeyTitle.Parent = KeyTopBar
+
+local KeyClose = Instance.new("TextButton")
+KeyClose.Size = UDim2.fromOffset(24, 24)
+KeyClose.Position = UDim2.new(1, -32, 0.5, -12)
+KeyClose.BackgroundColor3 = Color3.fromRGB(190, 40, 75)
+KeyClose.Text = "X"
+KeyClose.Font = Enum.Font.GothamBold
+KeyClose.TextSize = 12
+KeyClose.TextColor3 = Color3.new(1, 1, 1)
+KeyClose.AutoButtonColor = false
+KeyClose.Parent = KeyTopBar
+Instance.new("UICorner", KeyClose).CornerRadius = UDim.new(0, 5)
+
+local KeyHint = Instance.new("TextLabel")
+KeyHint.Size = UDim2.new(1, -32, 0, 22)
+KeyHint.Position = UDim2.new(0, 16, 0, 50)
+KeyHint.BackgroundTransparency = 1
+KeyHint.Font = Enum.Font.GothamSemibold
+KeyHint.TextSize = 12
+KeyHint.TextColor3 = Color3.fromRGB(165, 180, 210)
+KeyHint.TextXAlignment = Enum.TextXAlignment.Left
+KeyHint.Text = "Enter access key to unlock hub"
+KeyHint.Parent = KeyFrame
+
+local KeyBox = Instance.new("TextBox")
+KeyBox.Size = UDim2.new(1, -32, 0, 38)
+KeyBox.Position = UDim2.new(0, 16, 0, 80)
+KeyBox.BackgroundColor3 = Color3.fromRGB(18, 22, 38)
+KeyBox.PlaceholderText = "Enter key..."
+KeyBox.PlaceholderColor3 = Color3.fromRGB(110, 125, 155)
+KeyBox.Text = ""
+KeyBox.ClearTextOnFocus = false
+KeyBox.Font = Enum.Font.GothamBold
+KeyBox.TextSize = 13
+KeyBox.TextColor3 = Color3.fromRGB(255, 255, 255)
+KeyBox.Parent = KeyFrame
+Instance.new("UICorner", KeyBox).CornerRadius = UDim.new(0, 7)
+local KeyBoxStroke = Instance.new("UIStroke")
+KeyBoxStroke.Thickness = 1.2
+KeyBoxStroke.Color = State.ThemeColor
+KeyBoxStroke.Parent = KeyBox
+
+local KeySubmit = Instance.new("TextButton")
+KeySubmit.Size = UDim2.new(1, -32, 0, 36)
+KeySubmit.Position = UDim2.new(0, 16, 0, 130)
+KeySubmit.BackgroundColor3 = State.ThemeColor
+KeySubmit.Text = "UNLOCK HUB"
+KeySubmit.Font = Enum.Font.GothamBlack
+KeySubmit.TextSize = 12
+KeySubmit.TextColor3 = Color3.fromRGB(8, 10, 16)
+KeySubmit.AutoButtonColor = false
+KeySubmit.Parent = KeyFrame
+Instance.new("UICorner", KeySubmit).CornerRadius = UDim.new(0, 7)
+
+local KeyStatus = Instance.new("TextLabel")
+KeyStatus.Size = UDim2.new(1, -32, 0, 20)
+KeyStatus.Position = UDim2.new(0, 16, 0, 174)
+KeyStatus.BackgroundTransparency = 1
+KeyStatus.Font = Enum.Font.GothamBold
+KeyStatus.TextSize = 11
+KeyStatus.TextColor3 = Color3.fromRGB(255, 70, 110)
+KeyStatus.TextXAlignment = Enum.TextXAlignment.Left
+KeyStatus.Text = ""
+KeyStatus.Parent = KeyFrame
 
 local MainFrame = Instance.new("Frame")
 MainFrame.AnchorPoint = Vector2.new(0.5, 0.5)
-MainFrame.Size = UDim2.fromOffset(620, 420)
-MainFrame.Position = UDim2.fromScale(0.5, 0.5)
-MainFrame.BackgroundColor3 = Color3.fromRGB(12, 13, 18)
+MainFrame.Size = UDim2.fromOffset(650, 440)
+MainFrame.Position = UDim2.new(0.5, 0, 0.5, -45)
+MainFrame.BackgroundColor3 = Color3.fromRGB(10, 12, 20)
+MainFrame.BackgroundTransparency = 1
 MainFrame.BorderSizePixel = 0
 MainFrame.ClipsDescendants = true
+MainFrame.Visible = false
 MainFrame.Parent = ScreenGui
+Instance.new("UICorner", MainFrame).CornerRadius = UDim.new(0, 10)
 
-local MainCorner = Instance.new("UICorner")
-MainCorner.CornerRadius = UDim.new(0, 8)
-MainCorner.Parent = MainFrame
+local MainGrad = Instance.new("UIGradient")
+MainGrad.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Color3.fromRGB(14, 18, 32)),
+	ColorSequenceKeypoint.new(0.5, Color3.fromRGB(10, 12, 21)),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(18, 11, 28)),
+})
+MainGrad.Rotation = 135
+MainGrad.Parent = MainFrame
 
 local MainStroke = Instance.new("UIStroke")
-MainStroke.Thickness = 1.5
-MainStroke.Color = State.ESPColor
+MainStroke.Thickness = 1.6
+MainStroke.Color = State.ThemeColor
 MainStroke.Parent = MainFrame
 
 local UIScale = Instance.new("UIScale")
@@ -395,9 +608,9 @@ local function UpdateScale()
 	local cam = Workspace.CurrentCamera
 	if cam then
 		local vp = cam.ViewportSize
-		local sx = math.min(1, (vp.X - 20) / 620)
-		local sy = math.min(1, (vp.Y - 20) / 420)
-		UIScale.Scale = math.max(0.55, math.min(sx, sy))
+		local sx = math.min(1, (vp.X - 20) / 650)
+		local sy = math.min(1, (vp.Y - 20) / 440)
+		UIScale.Scale = math.max(0.52, math.min(sx, sy))
 	end
 end
 UpdateScale()
@@ -406,87 +619,149 @@ if Workspace.CurrentCamera then
 end
 
 local TopBar = Instance.new("Frame")
-TopBar.Size = UDim2.new(1, 0, 0, 42)
-TopBar.BackgroundColor3 = Color3.fromRGB(18, 20, 28)
+TopBar.Size = UDim2.new(1, 0, 0, 44)
+TopBar.BackgroundColor3 = Color3.fromRGB(16, 20, 34)
 TopBar.BorderSizePixel = 0
 TopBar.Parent = MainFrame
 
 local TopLine = Instance.new("Frame")
 TopLine.Size = UDim2.new(1, 0, 0, 2)
 TopLine.Position = UDim2.new(0, 0, 1, -2)
-TopLine.BackgroundColor3 = State.ESPColor
+TopLine.BackgroundColor3 = State.AccentColor
 TopLine.BorderSizePixel = 0
 TopLine.Parent = TopBar
 
 local TitleLabel = Instance.new("TextLabel")
-TitleLabel.Size = UDim2.new(1, -120, 1, 0)
+TitleLabel.Size = UDim2.new(1, -130, 1, 0)
 TitleLabel.Position = UDim2.new(0, 14, 0, 0)
 TitleLabel.BackgroundTransparency = 1
 TitleLabel.Font = Enum.Font.GothamBlack
 TitleLabel.TextSize = 14
-TitleLabel.TextColor3 = Color3.fromRGB(245, 247, 252)
+TitleLabel.TextColor3 = Color3.fromRGB(245, 250, 255)
 TitleLabel.TextXAlignment = Enum.TextXAlignment.Left
-TitleLabel.Text = "PVP ASSIST HUB"
+TitleLabel.Text = "ZENXHUB // CYBER PVP"
 TitleLabel.Parent = TopBar
 
 local MinBtn = Instance.new("TextButton")
 MinBtn.Size = UDim2.fromOffset(26, 26)
 MinBtn.Position = UDim2.new(1, -64, 0.5, -13)
-MinBtn.BackgroundColor3 = Color3.fromRGB(28, 31, 42)
+MinBtn.BackgroundColor3 = Color3.fromRGB(26, 32, 52)
 MinBtn.Text = "-"
 MinBtn.Font = Enum.Font.GothamBold
 MinBtn.TextSize = 14
-MinBtn.TextColor3 = Color3.fromRGB(245, 247, 252)
+MinBtn.TextColor3 = Color3.fromRGB(245, 250, 255)
 MinBtn.AutoButtonColor = false
 MinBtn.Parent = TopBar
-Instance.new("UICorner", MinBtn).CornerRadius = UDim.new(0, 5)
+Instance.new("UICorner", MinBtn).CornerRadius = UDim.new(0, 6)
 
 local CloseBtn = Instance.new("TextButton")
 CloseBtn.Size = UDim2.fromOffset(26, 26)
 CloseBtn.Position = UDim2.new(1, -34, 0.5, -13)
-CloseBtn.BackgroundColor3 = Color3.fromRGB(185, 45, 45)
+CloseBtn.BackgroundColor3 = Color3.fromRGB(205, 35, 75)
 CloseBtn.Text = "X"
 CloseBtn.Font = Enum.Font.GothamBold
 CloseBtn.TextSize = 12
 CloseBtn.TextColor3 = Color3.new(1, 1, 1)
 CloseBtn.AutoButtonColor = false
 CloseBtn.Parent = TopBar
-Instance.new("UICorner", CloseBtn).CornerRadius = UDim.new(0, 5)
+Instance.new("UICorner", CloseBtn).CornerRadius = UDim.new(0, 6)
 
-local ToggleBtn = Instance.new("TextButton")
-ToggleBtn.Size = UDim2.fromOffset(46, 46)
-ToggleBtn.Position = UDim2.new(0, 14, 0.5, -23)
-ToggleBtn.BackgroundColor3 = Color3.fromRGB(18, 20, 28)
-ToggleBtn.Text = "HUB"
-ToggleBtn.Font = Enum.Font.GothamBlack
-ToggleBtn.TextSize = 12
-ToggleBtn.TextColor3 = Color3.fromRGB(245, 247, 252)
-ToggleBtn.AutoButtonColor = false
-ToggleBtn.Active = true
-ToggleBtn.Draggable = true
-ToggleBtn.Parent = ScreenGui
-Instance.new("UICorner", ToggleBtn).CornerRadius = UDim.new(0, 8)
-local ToggleStroke = Instance.new("UIStroke")
-ToggleStroke.Thickness = 1.5
-ToggleStroke.Color = State.ESPColor
-ToggleStroke.Parent = ToggleBtn
+local isOpen = false
+local animToken = 0
 
-local visible = true
-local function ToggleGui()
-	visible = not visible
-	MainFrame.Visible = visible
+local function SetHubVisible(show)
+	if not State.Unlocked then return end
+	animToken = animToken + 1
+	local myToken = animToken
+	isOpen = show
+
+	if show then
+		MainFrame.Visible = true
+		MainFrame.BackgroundTransparency = 1
+		MainFrame.Position = UDim2.new(MainFrame.Position.X.Scale, MainFrame.Position.X.Offset, 0.5, -45)
+		local tw = TweenService:Create(
+			MainFrame,
+			TweenInfo.new(0.28, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
+			{
+				BackgroundTransparency = 0,
+				Position = UDim2.new(MainFrame.Position.X.Scale, MainFrame.Position.X.Offset, 0.5, 0),
+			}
+		)
+		tw:Play()
+	else
+		local tw = TweenService:Create(
+			MainFrame,
+			TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
+			{
+				BackgroundTransparency = 1,
+				Position = UDim2.new(MainFrame.Position.X.Scale, MainFrame.Position.X.Offset, 0.5, -30),
+			}
+		)
+		tw:Play()
+		task.delay(0.21, function()
+			if myToken == animToken and not isOpen and MainFrame then
+				MainFrame.Visible = false
+			end
+		end)
+	end
 end
-MinBtn.MouseButton1Click:Connect(ToggleGui)
-ToggleBtn.MouseButton1Click:Connect(ToggleGui)
+
+MinBtn.MouseButton1Click:Connect(function()
+	SetHubVisible(false)
+end)
+
+ToggleBtn.MouseButton1Click:Connect(function()
+	SetHubVisible(not isOpen)
+end)
+
 CloseBtn.MouseButton1Click:Connect(function()
 	if type(_G.PvPAssistShutdown) == "function" then
 		_G.PvPAssistShutdown()
 	end
 end)
 
+KeyClose.MouseButton1Click:Connect(function()
+	if type(_G.PvPAssistShutdown) == "function" then
+		_G.PvPAssistShutdown()
+	end
+end)
+
+local function VerifyKey()
+	local entered = tostring(KeyBox.Text or ""):gsub("^%s+", ""):gsub("%s+$", "")
+	if entered == VALID_KEY then
+		State.Unlocked = true
+		KeyStatus.TextColor3 = Color3.fromRGB(45, 255, 155)
+		KeyStatus.Text = "Key accepted"
+		local twOut = TweenService:Create(
+			KeyFrame,
+			TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
+			{
+				BackgroundTransparency = 1,
+				Position = UDim2.new(0.5, 0, 0.5, 25),
+			}
+		)
+		twOut:Play()
+		task.delay(0.23, function()
+			if KeyFrame then KeyFrame.Visible = false end
+			if ToggleBtn then ToggleBtn.Visible = true end
+			SetHubVisible(true)
+		end)
+	else
+		KeyStatus.TextColor3 = Color3.fromRGB(255, 65, 110)
+		KeyStatus.Text = "Invalid key"
+	end
+end
+
+KeySubmit.MouseButton1Click:Connect(VerifyKey)
+KeyBox.FocusLost:Connect(function(enterPressed)
+	if enterPressed then
+		VerifyKey()
+	end
+end)
+
 Track(UserInputService.InputBegan:Connect(function(inp, gp)
-	if not gp and inp.KeyCode == Enum.KeyCode.RightShift then
-		ToggleGui()
+	if not gp and inp.KeyCode == Enum.KeyCode.RightShift and State.Unlocked then
+		SetHubVisible(not isOpen)
 	end
 end))
 
@@ -513,14 +788,14 @@ do
 end
 
 local Sidebar = Instance.new("ScrollingFrame")
-Sidebar.Size = UDim2.new(0, 145, 1, -52)
-Sidebar.Position = UDim2.new(0, 6, 0, 47)
-Sidebar.BackgroundColor3 = Color3.fromRGB(18, 20, 28)
+Sidebar.Size = UDim2.new(0, 152, 1, -54)
+Sidebar.Position = UDim2.new(0, 8, 0, 49)
+Sidebar.BackgroundColor3 = Color3.fromRGB(15, 19, 32)
 Sidebar.BorderSizePixel = 0
 Sidebar.ScrollBarThickness = 2
 Sidebar.CanvasSize = UDim2.new(0, 0, 0, 0)
 Sidebar.Parent = MainFrame
-Instance.new("UICorner", Sidebar).CornerRadius = UDim.new(0, 6)
+Instance.new("UICorner", Sidebar).CornerRadius = UDim.new(0, 8)
 
 local SidePad = Instance.new("UIPadding")
 SidePad.PaddingTop = UDim.new(0, 6)
@@ -530,7 +805,7 @@ SidePad.PaddingRight = UDim.new(0, 6)
 SidePad.Parent = Sidebar
 
 local SideList = Instance.new("UIListLayout")
-SideList.Padding = UDim.new(0, 4)
+SideList.Padding = UDim.new(0, 5)
 SideList.SortOrder = Enum.SortOrder.LayoutOrder
 SideList.Parent = Sidebar
 SideList:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
@@ -538,36 +813,43 @@ SideList:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
 end)
 
 local PageArea = Instance.new("Frame")
-PageArea.Size = UDim2.new(1, -161, 1, -52)
-PageArea.Position = UDim2.new(0, 156, 0, 47)
+PageArea.Size = UDim2.new(1, -170, 1, -54)
+PageArea.Position = UDim2.new(0, 164, 0, 49)
 PageArea.BackgroundTransparency = 1
 PageArea.Parent = MainFrame
 
 local ActivePage, ActiveTabBtn
-local ColorCallbacks = {}
+local ThemeCallbacks = {}
 
-local function ApplyThemeColor(col)
-	State.ESPColor = col
-	MainStroke.Color = col
-	TopLine.BackgroundColor3 = col
-	FOVStroke.Color = col
-	ToggleStroke.Color = col
-	for _, fn in ipairs(ColorCallbacks) do
-		pcall(fn, col)
+local function ApplyTheme(primary, secondary)
+	State.ThemeColor = primary
+	if secondary then
+		State.AccentColor = secondary
+	end
+	MainStroke.Color = State.ThemeColor
+	KeyStroke.Color = State.ThemeColor
+	KeyBoxStroke.Color = State.ThemeColor
+	KeySubmit.BackgroundColor3 = State.ThemeColor
+	TopLine.BackgroundColor3 = State.AccentColor
+	KeyAccentLine.BackgroundColor3 = State.AccentColor
+	FOVStroke.Color = State.ThemeColor
+	ToggleStroke.Color = State.ThemeColor
+	for _, fn in ipairs(ThemeCallbacks) do
+		pcall(fn, State.ThemeColor, State.AccentColor)
 	end
 end
 
 local function CreateTab(name)
 	local tabBtn = Instance.new("TextButton")
-	tabBtn.Size = UDim2.new(1, 0, 0, 32)
-	tabBtn.BackgroundColor3 = Color3.fromRGB(24, 27, 38)
+	tabBtn.Size = UDim2.new(1, 0, 0, 33)
+	tabBtn.BackgroundColor3 = Color3.fromRGB(22, 27, 45)
 	tabBtn.Text = name
 	tabBtn.Font = Enum.Font.GothamBold
 	tabBtn.TextSize = 11
-	tabBtn.TextColor3 = Color3.fromRGB(170, 176, 192)
+	tabBtn.TextColor3 = Color3.fromRGB(165, 178, 208)
 	tabBtn.AutoButtonColor = false
 	tabBtn.Parent = Sidebar
-	Instance.new("UICorner", tabBtn).CornerRadius = UDim.new(0, 5)
+	Instance.new("UICorner", tabBtn).CornerRadius = UDim.new(0, 6)
 
 	local page = Instance.new("ScrollingFrame")
 	page.Size = UDim2.fromScale(1, 1)
@@ -595,19 +877,20 @@ local function CreateTab(name)
 		if ActivePage == page then return end
 		if ActivePage then ActivePage.Visible = false end
 		if ActiveTabBtn then
-			ActiveTabBtn.BackgroundColor3 = Color3.fromRGB(24, 27, 38)
-			ActiveTabBtn.TextColor3 = Color3.fromRGB(170, 176, 192)
+			ActiveTabBtn.BackgroundColor3 = Color3.fromRGB(22, 27, 45)
+			ActiveTabBtn.TextColor3 = Color3.fromRGB(165, 178, 208)
 		end
 		ActivePage = page
 		ActiveTabBtn = tabBtn
 		page.Visible = true
-		tabBtn.BackgroundColor3 = State.ESPColor
-		tabBtn.TextColor3 = Color3.new(1, 1, 1)
+		tabBtn.BackgroundColor3 = State.ThemeColor
+		tabBtn.TextColor3 = Color3.fromRGB(8, 10, 16)
 	end
 
-	table.insert(ColorCallbacks, function(col)
+	table.insert(ThemeCallbacks, function(col)
 		if ActiveTabBtn == tabBtn then
 			tabBtn.BackgroundColor3 = col
+			tabBtn.TextColor3 = Color3.fromRGB(8, 10, 16)
 		end
 	end)
 
@@ -622,18 +905,18 @@ local function CreateTab(name)
 		l.BackgroundTransparency = 1
 		l.Font = Enum.Font.GothamBold
 		l.TextSize = 11
-		l.TextColor3 = State.ESPColor
+		l.TextColor3 = State.ThemeColor
 		l.TextXAlignment = Enum.TextXAlignment.Left
 		l.Text = string.upper(text)
 		l.Parent = page
-		table.insert(ColorCallbacks, function(col) l.TextColor3 = col end)
+		table.insert(ThemeCallbacks, function(col) l.TextColor3 = col end)
 	end
 
 	function api:Toggle(text, default, cb)
 		local val = default == true
 		local row = Instance.new("Frame")
 		row.Size = UDim2.new(1, 0, 0, 34)
-		row.BackgroundColor3 = Color3.fromRGB(22, 25, 35)
+		row.BackgroundColor3 = Color3.fromRGB(19, 24, 40)
 		row.Parent = page
 		Instance.new("UICorner", row).CornerRadius = UDim.new(0, 6)
 
@@ -643,7 +926,7 @@ local function CreateTab(name)
 		lbl.BackgroundTransparency = 1
 		lbl.Font = Enum.Font.GothamSemibold
 		lbl.TextSize = 12
-		lbl.TextColor3 = Color3.fromRGB(240, 242, 248)
+		lbl.TextColor3 = Color3.fromRGB(240, 245, 255)
 		lbl.TextXAlignment = Enum.TextXAlignment.Left
 		lbl.Text = text
 		lbl.Parent = row
@@ -651,7 +934,7 @@ local function CreateTab(name)
 		local pill = Instance.new("Frame")
 		pill.Size = UDim2.fromOffset(38, 18)
 		pill.Position = UDim2.new(1, -48, 0.5, -9)
-		pill.BackgroundColor3 = val and State.ESPColor or Color3.fromRGB(50, 54, 68)
+		pill.BackgroundColor3 = val and State.ThemeColor or Color3.fromRGB(45, 52, 74)
 		pill.Parent = row
 		Instance.new("UICorner", pill).CornerRadius = UDim.new(1, 0)
 
@@ -664,12 +947,12 @@ local function CreateTab(name)
 
 		local function SetState(newVal, fire)
 			val = newVal and true or false
-			pill.BackgroundColor3 = val and State.ESPColor or Color3.fromRGB(50, 54, 68)
+			pill.BackgroundColor3 = val and State.ThemeColor or Color3.fromRGB(45, 52, 74)
 			knob.Position = val and UDim2.new(1, -15, 0.5, -6) or UDim2.new(0, 3, 0.5, -6)
 			if fire and cb then cb(val) end
 		end
 
-		table.insert(ColorCallbacks, function(col)
+		table.insert(ThemeCallbacks, function(col)
 			if val then pill.BackgroundColor3 = col end
 		end)
 
@@ -692,7 +975,7 @@ local function CreateTab(name)
 		local val = math.clamp(default or minV, minV, maxV)
 		local row = Instance.new("Frame")
 		row.Size = UDim2.new(1, 0, 0, 44)
-		row.BackgroundColor3 = Color3.fromRGB(22, 25, 35)
+		row.BackgroundColor3 = Color3.fromRGB(19, 24, 40)
 		row.Parent = page
 		Instance.new("UICorner", row).CornerRadius = UDim.new(0, 6)
 
@@ -702,7 +985,7 @@ local function CreateTab(name)
 		lbl.BackgroundTransparency = 1
 		lbl.Font = Enum.Font.GothamSemibold
 		lbl.TextSize = 11
-		lbl.TextColor3 = Color3.fromRGB(240, 242, 248)
+		lbl.TextColor3 = Color3.fromRGB(240, 245, 255)
 		lbl.TextXAlignment = Enum.TextXAlignment.Left
 		lbl.Text = text
 		lbl.Parent = row
@@ -713,16 +996,16 @@ local function CreateTab(name)
 		vLbl.BackgroundTransparency = 1
 		vLbl.Font = Enum.Font.GothamBold
 		vLbl.TextSize = 11
-		vLbl.TextColor3 = State.ESPColor
+		vLbl.TextColor3 = State.ThemeColor
 		vLbl.TextXAlignment = Enum.TextXAlignment.Right
 		vLbl.Text = tostring(val)
 		vLbl.Parent = row
-		table.insert(ColorCallbacks, function(col) vLbl.TextColor3 = col end)
+		table.insert(ThemeCallbacks, function(col) vLbl.TextColor3 = col end)
 
 		local bar = Instance.new("TextButton")
 		bar.Size = UDim2.new(1, -20, 0, 6)
 		bar.Position = UDim2.new(0, 10, 0, 28)
-		bar.BackgroundColor3 = Color3.fromRGB(45, 48, 62)
+		bar.BackgroundColor3 = Color3.fromRGB(40, 46, 68)
 		bar.Text = ""
 		bar.AutoButtonColor = false
 		bar.Parent = row
@@ -730,11 +1013,11 @@ local function CreateTab(name)
 
 		local fill = Instance.new("Frame")
 		fill.Size = UDim2.new(math.clamp((val - minV) / math.max(maxV - minV, 0.001), 0, 1), 0, 1, 0)
-		fill.BackgroundColor3 = State.ESPColor
+		fill.BackgroundColor3 = State.ThemeColor
 		fill.BorderSizePixel = 0
 		fill.Parent = bar
 		Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
-		table.insert(ColorCallbacks, function(col) fill.BackgroundColor3 = col end)
+		table.insert(ThemeCallbacks, function(col) fill.BackgroundColor3 = col end)
 
 		local function SetVal(newVal, fire)
 			local snapped = minV + math.floor((newVal - minV) / step + 0.5) * step
@@ -776,21 +1059,25 @@ local function CreateTab(name)
 	function api:Button(text, cb)
 		local btn = Instance.new("TextButton")
 		btn.Size = UDim2.new(1, 0, 0, 32)
-		btn.BackgroundColor3 = Color3.fromRGB(28, 32, 45)
+		btn.BackgroundColor3 = Color3.fromRGB(24, 30, 48)
 		btn.Text = text
 		btn.Font = Enum.Font.GothamBold
 		btn.TextSize = 11
-		btn.TextColor3 = Color3.fromRGB(245, 247, 252)
+		btn.TextColor3 = Color3.fromRGB(245, 250, 255)
 		btn.AutoButtonColor = false
 		btn.Parent = page
 		Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+		local st = Instance.new("UIStroke")
+		st.Thickness = 1
+		st.Color = Color3.fromRGB(45, 56, 86)
+		st.Parent = btn
 		btn.MouseButton1Click:Connect(function()
 			if cb then cb() end
 		end)
 		return btn
 	end
 
-	return api
+	return api, page
 end
 
 local CombatTab = CreateTab("Combat")
@@ -814,6 +1101,20 @@ CombatTab:Toggle("Triggerbot (No Delay)", false, function(v)
 end)
 CombatTab:Toggle("Triggerbot Team Check", true, function(v)
 	State.TriggerTeamCheck = v
+end)
+
+CombatTab:Label("Normal Hit")
+CombatTab:Toggle("Auto Normal Hit", false, function(v)
+	State.NormalHitEnabled = v
+end)
+CombatTab:Toggle("Normal Hit Team Check", true, function(v)
+	State.NormalHitTeamCheck = v
+end)
+CombatTab:Slider("Normal Hit Range", 4, 35, 1, 12, function(v)
+	State.NormalHitRange = v
+end)
+CombatTab:Slider("Normal Hit Delay", 0.02, 0.6, 0.02, 0.08, function(v)
+	State.NormalHitDelay = v
 end)
 
 local FOVTab = CreateTab("FOV Lock")
@@ -845,6 +1146,9 @@ ESPTab:Label("ESP Visuals")
 ESPTab:Toggle("Enable ESP", false, function(v)
 	State.ESPEnabled = v
 end)
+ESPTab:Toggle("ESP Highlight", true, function(v)
+	State.ESPHighlight = v
+end)
 ESPTab:Toggle("ESP Box", true, function(v)
 	State.ESPBox = v
 end)
@@ -858,21 +1162,113 @@ ESPTab:Toggle("ESP Team Check", true, function(v)
 	State.ESPTeamCheck = v
 end)
 
-ESPTab:Label("ESP Color")
+ESPTab:Label("ESP Area Distance (Studs)")
+ESPTab:Slider("Min ESP Distance", 0, 500, 10, 0, function(v)
+	State.ESPMinDist = math.min(v, State.ESPMaxDist)
+end)
+ESPTab:Slider("Max ESP Distance", 100, 1500, 25, 700, function(v)
+	State.ESPMaxDist = math.max(v, State.ESPMinDist)
+end)
+
+ESPTab:Label("Cyberpunk Theme Color")
 local presets = {
-	{ "Orange", Color3.fromRGB(255, 115, 15) },
-	{ "Cyan", Color3.fromRGB(0, 220, 255) },
-	{ "Red", Color3.fromRGB(255, 55, 75) },
-	{ "Green", Color3.fromRGB(45, 235, 120) },
-	{ "Purple", Color3.fromRGB(175, 85, 255) },
-	{ "Yellow", Color3.fromRGB(255, 215, 30) },
+	{ "Neon Cyan + Pink", Color3.fromRGB(0, 240, 255), Color3.fromRGB(255, 0, 140) },
+	{ "Cyber Orange", Color3.fromRGB(255, 115, 15), Color3.fromRGB(255, 220, 40) },
+	{ "Crimson Pulse", Color3.fromRGB(255, 45, 95), Color3.fromRGB(255, 140, 40) },
+	{ "Matrix Green", Color3.fromRGB(35, 255, 130), Color3.fromRGB(0, 210, 255) },
+	{ "Synth Purple", Color3.fromRGB(180, 75, 255), Color3.fromRGB(0, 235, 255) },
 }
 for _, item in ipairs(presets) do
-	ESPTab:Button("Color: " .. item[1], function()
-		ApplyThemeColor(item[2])
+	ESPTab:Button("Theme: " .. item[1], function()
+		ApplyTheme(item[2], item[3])
 		RefreshAllHitboxes()
 	end)
 end
+
+local TPTab, TPPage = CreateTab("TP Behind")
+TPTab:Label("Teleport Behind Target")
+TPTab:Slider("Behind Distance", 1.5, 15, 0.5, 4, function(v)
+	State.TPBehindDist = v
+end)
+
+local SelectedLabel = Instance.new("TextLabel")
+SelectedLabel.Size = UDim2.new(1, 0, 0, 24)
+SelectedLabel.BackgroundColor3 = Color3.fromRGB(16, 20, 34)
+SelectedLabel.Font = Enum.Font.GothamBold
+SelectedLabel.TextSize = 11
+SelectedLabel.TextColor3 = State.ThemeColor
+SelectedLabel.Text = "Target: None"
+SelectedLabel.Parent = TPPage
+Instance.new("UICorner", SelectedLabel).CornerRadius = UDim.new(0, 6)
+table.insert(ThemeCallbacks, function(col) SelectedLabel.TextColor3 = col end)
+
+local PlayerListFrame = Instance.new("Frame")
+PlayerListFrame.Size = UDim2.new(1, 0, 0, 150)
+PlayerListFrame.BackgroundColor3 = Color3.fromRGB(15, 19, 32)
+PlayerListFrame.BorderSizePixel = 0
+PlayerListFrame.Parent = TPPage
+Instance.new("UICorner", PlayerListFrame).CornerRadius = UDim.new(0, 6)
+
+local PlayerScroll = Instance.new("ScrollingFrame")
+PlayerScroll.Size = UDim2.new(1, -8, 1, -8)
+PlayerScroll.Position = UDim2.new(0, 4, 0, 4)
+PlayerScroll.BackgroundTransparency = 1
+PlayerScroll.BorderSizePixel = 0
+PlayerScroll.ScrollBarThickness = 2
+PlayerScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+PlayerScroll.Parent = PlayerListFrame
+
+local PlayerListLayout = Instance.new("UIListLayout")
+PlayerListLayout.Padding = UDim.new(0, 4)
+PlayerListLayout.SortOrder = Enum.SortOrder.LayoutOrder
+PlayerListLayout.Parent = PlayerScroll
+PlayerListLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+	PlayerScroll.CanvasSize = UDim2.new(0, 0, 0, PlayerListLayout.AbsoluteContentSize.Y + 8)
+end)
+
+local PlayerRowButtons = {}
+
+local function RefreshPlayerList()
+	for _, child in ipairs(PlayerScroll:GetChildren()) do
+		if child:IsA("TextButton") then
+			child:Destroy()
+		end
+	end
+	table.clear(PlayerRowButtons)
+
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= LocalPlayer then
+			local btn = Instance.new("TextButton")
+			btn.Size = UDim2.new(1, 0, 0, 28)
+			btn.BackgroundColor3 = (State.SelectedTPPlayer == plr) and State.ThemeColor or Color3.fromRGB(24, 30, 48)
+			btn.Text = plr.DisplayName .. " (@" .. plr.Name .. ")"
+			btn.Font = Enum.Font.GothamBold
+			btn.TextSize = 11
+			btn.TextColor3 = (State.SelectedTPPlayer == plr) and Color3.fromRGB(8, 10, 16) or Color3.fromRGB(235, 242, 255)
+			btn.AutoButtonColor = false
+			btn.Parent = PlayerScroll
+			Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 5)
+			PlayerRowButtons[plr] = btn
+
+			btn.MouseButton1Click:Connect(function()
+				State.SelectedTPPlayer = plr
+				SelectedLabel.Text = "Target: " .. plr.Name
+				for p, b in pairs(PlayerRowButtons) do
+					local active = (p == plr)
+					b.BackgroundColor3 = active and State.ThemeColor or Color3.fromRGB(24, 30, 48)
+					b.TextColor3 = active and Color3.fromRGB(8, 10, 16) or Color3.fromRGB(235, 242, 255)
+				end
+			end)
+		end
+	end
+end
+
+TPTab:Button("Refresh Player List", RefreshPlayerList)
+TPTab:Button("Teleport Behind Selected", function()
+	if State.SelectedTPPlayer and State.SelectedTPPlayer.Parent then
+		TeleportBehindTarget(State.SelectedTPPlayer)
+	end
+end)
 
 local MoveTab = CreateTab("Move & Tools")
 MoveTab:Label("Noclip")
@@ -936,6 +1332,8 @@ end)
 MoveTab:Label("Utilities")
 MoveTab:Button("Load Infinite Yield", LoadInfiniteYield)
 
+RefreshPlayerList()
+
 for _, plr in ipairs(Players:GetPlayers()) do
 	if plr ~= LocalPlayer then
 		CreatePlayerDrawing(plr)
@@ -948,6 +1346,7 @@ end
 
 Track(Players.PlayerAdded:Connect(function(plr)
 	CreatePlayerDrawing(plr)
+	RefreshPlayerList()
 	Track(plr.CharacterAdded:Connect(function()
 		task.wait(0.2)
 		UpdateSingleHeadHitbox(plr)
@@ -956,6 +1355,12 @@ end))
 
 Track(Players.PlayerRemoving:Connect(function(plr)
 	RemoveDrawingEntry(plr)
+	RemoveHighlight(plr)
+	if State.SelectedTPPlayer == plr then
+		State.SelectedTPPlayer = nil
+		SelectedLabel.Text = "Target: None"
+	end
+	RefreshPlayerList()
 end))
 
 local hitboxTick = 0
@@ -969,7 +1374,7 @@ Track(RunService.RenderStepped:Connect(function(dt)
 
 	FOVCircle.Position = UDim2.fromOffset(center.X, center.Y)
 	FOVCircle.Size = UDim2.fromOffset(State.FOVRadius * 2, State.FOVRadius * 2)
-	FOVCircle.Visible = State.FOVEnabled and State.ShowFOV
+	FOVCircle.Visible = State.Unlocked and State.FOVEnabled and State.ShowFOV
 
 	hitboxTick = hitboxTick + dt
 	if hitboxTick >= 0.2 then
@@ -979,9 +1384,8 @@ Track(RunService.RenderStepped:Connect(function(dt)
 		end
 	end
 
-	local lockedPart, lockedChar = nil, nil
-	if State.FOVEnabled and IsInShiftLockOrFirstPerson(cam) then
-		lockedPart, lockedChar = FindBestFOVTarget(cam, center)
+	if State.Unlocked and State.FOVEnabled and IsInShiftLockOrFirstPerson(cam) then
+		local lockedPart = FindBestFOVTarget(cam, center)
 		State.LockedTarget = lockedPart
 		if lockedPart then
 			local desired = CFrame.lookAt(cam.CFrame.Position, lockedPart.Position)
@@ -991,15 +1395,37 @@ Track(RunService.RenderStepped:Connect(function(dt)
 		State.LockedTarget = nil
 	end
 
-	if State.TriggerEnabled then
+	if State.Unlocked and State.TriggerEnabled then
 		for _, plr in ipairs(Players:GetPlayers()) do
 			if plr ~= LocalPlayer then
 				if not (State.TriggerTeamCheck and IsSameTeam(plr)) then
 					local char, hum = GetChar(plr)
 					if char and hum and hum.Health > 0 then
 						if IsPartUnderCenter(cam, center, char) then
-							FireTriggerImmediate()
+							TriggerClickAction()
 							break
+						end
+					end
+				end
+			end
+		end
+	end
+
+	local now = os.clock()
+	if State.Unlocked and State.NormalHitEnabled and (now - State.LastNormalHit) >= State.NormalHitDelay then
+		local _, myHum, myHRP = GetChar(LocalPlayer)
+		if myHum and myHum.Health > 0 and myHRP then
+			for _, plr in ipairs(Players:GetPlayers()) do
+				if plr ~= LocalPlayer then
+					if not (State.NormalHitTeamCheck and IsSameTeam(plr)) then
+						local tChar, tHum, tHRP = GetChar(plr)
+						if tChar and tHum and tHum.Health > 0 and tHRP then
+							local d = (myHRP.Position - tHRP.Position).Magnitude
+							if d <= State.NormalHitRange then
+								State.LastNormalHit = now
+								PerformNormalHitStep()
+								break
+							end
 						end
 					end
 				end
@@ -1015,8 +1441,12 @@ Track(RunService.RenderStepped:Connect(function(dt)
 				entry = State.Drawings[plr]
 			end
 
-			local showThis = State.ESPEnabled and not (State.ESPTeamCheck and IsSameTeam(plr))
 			local char, hum, hrp, head = GetChar(plr)
+			local dist = GetDistanceToPlayer(plr)
+			local inRange = (dist >= State.ESPMinDist) and (dist <= State.ESPMaxDist)
+			local showThis = State.Unlocked and State.ESPEnabled and inRange and not (State.ESPTeamCheck and IsSameTeam(plr))
+
+			UpdateHighlight(plr, char, showThis and char ~= nil and hum ~= nil and hum.Health > 0)
 
 			if showThis and entry and char and hum and hum.Health > 0 and hrp then
 				local topWorld = (head and head.Position or hrp.Position) + Vector3.new(0, 1.2, 0)
@@ -1034,12 +1464,12 @@ Track(RunService.RenderStepped:Connect(function(dt)
 					if State.ESPBox then
 						if State.ESPCorner then
 							entry.FullBox.Visible = false
-							DrawCornerBox(entry.Corners, x, y, w, h, State.ESPColor)
+							DrawCornerBox(entry.Corners, x, y, w, h, State.ThemeColor)
 						else
 							for _, ln in ipairs(entry.Corners) do ln.Visible = false end
 							entry.FullBox.Position = Vector2.new(x, y)
 							entry.FullBox.Size = Vector2.new(w, h)
-							entry.FullBox.Color = State.ESPColor
+							entry.FullBox.Color = State.ThemeColor
 							entry.FullBox.Visible = true
 						end
 					else
@@ -1050,15 +1480,15 @@ Track(RunService.RenderStepped:Connect(function(dt)
 					if State.ESPTracer then
 						entry.Tracer.From = Vector2.new(center.X, vp.Y)
 						entry.Tracer.To = Vector2.new(rootSP.X, botSP.Y)
-						entry.Tracer.Color = State.ESPColor
+						entry.Tracer.Color = State.ThemeColor
 						entry.Tracer.Visible = true
 					else
 						entry.Tracer.Visible = false
 					end
 
-					entry.Label.Text = string.format("%s [%d]", plr.Name, math.floor(hum.Health))
+					entry.Label.Text = string.format("%s [%d] (%.0f)", plr.Name, math.floor(hum.Health), dist)
 					entry.Label.Position = Vector2.new(rootSP.X, y - 16)
-					entry.Label.Color = State.ESPColor
+					entry.Label.Color = State.ThemeColor
 					entry.Label.Visible = true
 				else
 					HideDrawingEntry(entry)
@@ -1071,7 +1501,7 @@ Track(RunService.RenderStepped:Connect(function(dt)
 end))
 
 Track(RunService.Heartbeat:Connect(function()
-	if not State.Alive then return end
+	if not State.Alive or not State.Unlocked then return end
 	local char, hum = GetChar()
 	if not char or not hum then return end
 
@@ -1107,6 +1537,9 @@ _G.PvPAssistShutdown = function()
 
 	for plr in pairs(State.Drawings) do
 		RemoveDrawingEntry(plr)
+	end
+	for plr in pairs(State.Highlights) do
+		RemoveHighlight(plr)
 	end
 
 	local _, hum = GetChar()
