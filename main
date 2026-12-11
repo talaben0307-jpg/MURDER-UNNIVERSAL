@@ -27,6 +27,7 @@ end
 
 local PINK_COL = Color3.fromRGB(255, 45, 145)
 local GREEN_COL = Color3.fromRGB(35, 255, 145)
+local BLUE_BORDER = Color3.fromRGB(0, 150, 255)
 
 local State = {
 	Alive = true,
@@ -463,9 +464,10 @@ ToggleBtn.Active = true
 ToggleBtn.Draggable = true
 ToggleBtn.Visible = false
 ToggleBtn.Parent = ScreenGui
+Instance.new("UICorner", ToggleBtn).CornerRadius = UDim.new(0, 10)
 local ToggleStroke = Instance.new("UIStroke")
 ToggleStroke.Thickness = 1.6
-ToggleStroke.Color = State.ThemeColor
+ToggleStroke.Color = BLUE_BORDER
 ToggleStroke.Parent = ToggleBtn
 
 local KeyFrame = Instance.new("Frame")
@@ -476,9 +478,10 @@ KeyFrame.BackgroundColor3 = Color3.fromRGB(10, 12, 20)
 KeyFrame.BorderSizePixel = 0
 KeyFrame.ClipsDescendants = true
 KeyFrame.Parent = ScreenGui
+Instance.new("UICorner", KeyFrame).CornerRadius = UDim.new(0, 10)
 local KeyStroke = Instance.new("UIStroke")
 KeyStroke.Thickness = 1.6
-KeyStroke.Color = State.ThemeColor
+KeyStroke.Color = BLUE_BORDER
 KeyStroke.Parent = KeyFrame
 
 local KeyGrad = Instance.new("UIGradient")
@@ -511,7 +514,7 @@ KeyTitle.Font = Enum.Font.GothamBlack
 KeyTitle.TextSize = 12
 KeyTitle.TextColor3 = Color3.fromRGB(245, 250, 255)
 KeyTitle.TextXAlignment = Enum.TextXAlignment.Left
-KeyTitle.Text = "ZENXHUB/MM EDTTION // KEY"
+KeyTitle.Text = "zenxhub/mm edittion // KEY"
 KeyTitle.Parent = KeyTopBar
 
 local KeyClose = Instance.new("TextButton")
@@ -524,6 +527,7 @@ KeyClose.TextSize = 12
 KeyClose.TextColor3 = Color3.new(1, 1, 1)
 KeyClose.AutoButtonColor = false
 KeyClose.Parent = KeyTopBar
+Instance.new("UICorner", KeyClose).CornerRadius = UDim.new(0, 5)
 
 local KeyHint = Instance.new("TextLabel")
 KeyHint.Size = UDim2.new(1, -32, 0, 22)
@@ -533,7 +537,7 @@ KeyHint.Font = Enum.Font.GothamSemibold
 KeyHint.TextSize = 12
 KeyHint.TextColor3 = Color3.fromRGB(175, 185, 210)
 KeyHint.TextXAlignment = Enum.TextXAlignment.Left
-KeyHint.Text = "Enter key to unlock ZenxHub/MM Edttion"
+KeyHint.Text = "Enter key to unlock zenxhub/mm edittion"
 KeyHint.Parent = KeyFrame
 
 local KeyBox = Instance.new("TextBox")
@@ -548,9 +552,10 @@ KeyBox.Font = Enum.Font.GothamBold
 KeyBox.TextSize = 13
 KeyBox.TextColor3 = Color3.fromRGB(255, 255, 255)
 KeyBox.Parent = KeyFrame
+Instance.new("UICorner", KeyBox).CornerRadius = UDim.new(0, 7)
 local KeyBoxStroke = Instance.new("UIStroke")
 KeyBoxStroke.Thickness = 1.2
-KeyBoxStroke.Color = State.ThemeColor
+KeyBoxStroke.Color = BLUE_BORDER
 KeyBoxStroke.Parent = KeyBox
 
 local KeySubmit = Instance.new("TextButton")
@@ -563,6 +568,7 @@ KeySubmit.TextSize = 12
 KeySubmit.TextColor3 = Color3.fromRGB(8, 10, 16)
 KeySubmit.AutoButtonColor = false
 KeySubmit.Parent = KeyFrame
+Instance.new("UICorner", KeySubmit).CornerRadius = UDim.new(0, 7)
 
 local KeyStatus = Instance.new("TextLabel")
 KeyStatus.Size = UDim2.new(1, -32, 0, 20)
@@ -585,6 +591,7 @@ MainFrame.BorderSizePixel = 0
 MainFrame.ClipsDescendants = true
 MainFrame.Visible = false
 MainFrame.Parent = ScreenGui
+Instance.new("UICorner", MainFrame).CornerRadius = UDim.new(0, 10)
 
 local MainGrad = Instance.new("UIGradient")
 MainGrad.Color = ColorSequence.new({
@@ -597,7 +604,7 @@ MainGrad.Parent = MainFrame
 
 local MainStroke = Instance.new("UIStroke")
 MainStroke.Thickness = 1.6
-MainStroke.Color = State.ThemeColor
+MainStroke.Color = BLUE_BORDER
 MainStroke.Parent = MainFrame
 
 local UIScale = Instance.new("UIScale")
@@ -651,6 +658,7 @@ MinBtn.TextSize = 14
 MinBtn.TextColor3 = Color3.fromRGB(245, 250, 255)
 MinBtn.AutoButtonColor = false
 MinBtn.Parent = TopBar
+Instance.new("UICorner", MinBtn).CornerRadius = UDim.new(0, 6)
 
 local CloseBtn = Instance.new("TextButton")
 CloseBtn.Size = UDim2.fromOffset(26, 26)
@@ -662,6 +670,7 @@ CloseBtn.TextSize = 12
 CloseBtn.TextColor3 = Color3.new(1, 1, 1)
 CloseBtn.AutoButtonColor = false
 CloseBtn.Parent = TopBar
+Instance.new("UICorner", CloseBtn).CornerRadius = UDim.new(0, 6)
 
 local isOpen = false
 local animToken = 0
@@ -792,6 +801,7 @@ Sidebar.BorderSizePixel = 0
 Sidebar.ScrollBarThickness = 2
 Sidebar.CanvasSize = UDim2.new(0, 0, 0, 0)
 Sidebar.Parent = MainFrame
+Instance.new("UICorner", Sidebar).CornerRadius = UDim.new(0, 8)
 
 local SidePad = Instance.new("UIPadding")
 SidePad.PaddingTop = UDim.new(0, 6)
@@ -816,25 +826,31 @@ PageArea.Parent = MainFrame
 
 local ActivePage, ActiveTabBtn
 local ThemeCallbacks = {}
-local ShapeItems = {}
+local BorderStrokes = {}
 
-local function RegisterShape(item)
-	table.insert(ShapeItems, item)
+local function RegisterBorder(obj, radiusPx)
+	local corner = obj:FindFirstChildOfClass("UICorner") or Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, radiusPx or 6)
+	corner.Parent = obj
+
+	local stroke = obj:FindFirstChildOfClass("UIStroke") or Instance.new("UIStroke")
+	stroke.Thickness = 1.2
+	stroke.Color = BLUE_BORDER
+	stroke.Parent = obj
+	table.insert(BorderStrokes, stroke)
 end
+
+RegisterBorder(Sidebar, 8)
 
 local function ApplyTheme(primary, secondary)
 	State.ThemeColor = primary
 	if secondary then
 		State.AccentColor = secondary
 	end
-	MainStroke.Color = State.ThemeColor
-	KeyStroke.Color = State.ThemeColor
-	KeyBoxStroke.Color = State.ThemeColor
 	KeySubmit.BackgroundColor3 = State.ThemeColor
 	TopLine.BackgroundColor3 = State.AccentColor
 	KeyAccentLine.BackgroundColor3 = State.AccentColor
 	FOVStroke.Color = State.ThemeColor
-	ToggleStroke.Color = State.ThemeColor
 	for _, fn in ipairs(ThemeCallbacks) do
 		pcall(fn, State.ThemeColor, State.AccentColor)
 	end
@@ -850,7 +866,7 @@ local function CreateTab(name)
 	tabBtn.TextColor3 = Color3.fromRGB(165, 178, 208)
 	tabBtn.AutoButtonColor = false
 	tabBtn.Parent = Sidebar
-	RegisterShape({ obj = tabBtn, role = "tabBtn" })
+	RegisterBorder(tabBtn, 6)
 
 	local page = Instance.new("ScrollingFrame")
 	page.Size = UDim2.fromScale(1, 1)
@@ -919,7 +935,7 @@ local function CreateTab(name)
 		row.Size = UDim2.new(1, 0, 0, 34)
 		row.BackgroundColor3 = Color3.fromRGB(19, 24, 40)
 		row.Parent = page
-		RegisterShape({ obj = row, role = "row" })
+		RegisterBorder(row, 6)
 
 		local lbl = Instance.new("TextLabel")
 		lbl.Size = UDim2.new(1, -60, 1, 0)
@@ -937,14 +953,14 @@ local function CreateTab(name)
 		pill.Position = UDim2.new(1, -48, 0.5, -9)
 		pill.BackgroundColor3 = val and State.ThemeColor or Color3.fromRGB(45, 52, 74)
 		pill.Parent = row
-		RegisterShape({ obj = pill, role = "pill", getActive = function() return val end })
+		Instance.new("UICorner", pill).CornerRadius = UDim.new(1, 0)
 
 		local knob = Instance.new("Frame")
 		knob.Size = UDim2.fromOffset(12, 12)
 		knob.Position = val and UDim2.new(1, -15, 0.5, -6) or UDim2.new(0, 3, 0.5, -6)
 		knob.BackgroundColor3 = Color3.new(1, 1, 1)
 		knob.Parent = pill
-		RegisterShape({ obj = knob, role = "knob" })
+		Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
 
 		local function SetState(newVal, fire)
 			val = newVal and true or false
@@ -978,7 +994,7 @@ local function CreateTab(name)
 		row.Size = UDim2.new(1, 0, 0, 44)
 		row.BackgroundColor3 = Color3.fromRGB(19, 24, 40)
 		row.Parent = page
-		RegisterShape({ obj = row, role = "row" })
+		RegisterBorder(row, 6)
 
 		local lbl = Instance.new("TextLabel")
 		lbl.Size = UDim2.new(1, -80, 0, 16)
@@ -1010,14 +1026,14 @@ local function CreateTab(name)
 		bar.Text = ""
 		bar.AutoButtonColor = false
 		bar.Parent = row
-		RegisterShape({ obj = bar, role = "bar" })
+		Instance.new("UICorner", bar).CornerRadius = UDim.new(1, 0)
 
 		local fill = Instance.new("Frame")
 		fill.Size = UDim2.new(math.clamp((val - minV) / math.max(maxV - minV, 0.001), 0, 1), 0, 1, 0)
 		fill.BackgroundColor3 = State.ThemeColor
 		fill.BorderSizePixel = 0
 		fill.Parent = bar
-		RegisterShape({ obj = fill, role = "fill" })
+		Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
 		table.insert(ThemeCallbacks, function(col) fill.BackgroundColor3 = col end)
 
 		local function SetVal(newVal, fire)
@@ -1067,11 +1083,7 @@ local function CreateTab(name)
 		btn.TextColor3 = Color3.fromRGB(245, 250, 255)
 		btn.AutoButtonColor = false
 		btn.Parent = page
-		RegisterShape({ obj = btn, role = "btn" })
-		local st = Instance.new("UIStroke")
-		st.Thickness = 1
-		st.Color = Color3.fromRGB(45, 56, 86)
-		st.Parent = btn
+		RegisterBorder(btn, 6)
 		btn.MouseButton1Click:Connect(function()
 			if cb then cb() end
 		end)
@@ -1172,7 +1184,7 @@ ESPTab:Slider("Max ESP Distance", 100, 1500, 25, 700, function(v)
 end)
 
 ESPTab:Label("Pink / Green Color Mode")
-ESPTab:Toggle("Pink & Green Alternating Wave", true, function(v)
+ESPTab:Toggle("Pink & Green Alternating", true, function(v)
 	State.AlternatingColor = v
 	if not v then
 		ApplyTheme(PINK_COL, GREEN_COL)
@@ -1208,7 +1220,7 @@ SelectedLabel.TextSize = 11
 SelectedLabel.TextColor3 = State.ThemeColor
 SelectedLabel.Text = "Target: None"
 SelectedLabel.Parent = TPPage
-RegisterShape({ obj = SelectedLabel, role = "labelBox" })
+RegisterBorder(SelectedLabel, 6)
 table.insert(ThemeCallbacks, function(col) SelectedLabel.TextColor3 = col end)
 
 local PlayerListFrame = Instance.new("Frame")
@@ -1216,7 +1228,7 @@ PlayerListFrame.Size = UDim2.new(1, 0, 0, 150)
 PlayerListFrame.BackgroundColor3 = Color3.fromRGB(15, 19, 32)
 PlayerListFrame.BorderSizePixel = 0
 PlayerListFrame.Parent = TPPage
-RegisterShape({ obj = PlayerListFrame, role = "listBox" })
+RegisterBorder(PlayerListFrame, 6)
 
 local PlayerScroll = Instance.new("ScrollingFrame")
 PlayerScroll.Size = UDim2.new(1, -8, 1, -8)
@@ -1256,7 +1268,7 @@ local function RefreshPlayerList()
 			btn.TextColor3 = (State.SelectedTPPlayer == plr) and Color3.fromRGB(8, 10, 16) or Color3.fromRGB(235, 242, 255)
 			btn.AutoButtonColor = false
 			btn.Parent = PlayerScroll
-			RegisterShape({ obj = btn, role = "playerRow", plr = plr })
+			RegisterBorder(btn, 5)
 			PlayerRowButtons[plr] = btn
 
 			btn.MouseButton1Click:Connect(function()
@@ -1373,47 +1385,19 @@ Track(Players.PlayerRemoving:Connect(function(plr)
 end))
 
 local hitboxTick = 0
-local waveClock = 0
-
-local function UpdateVerticalShapeWave(dt)
-	waveClock = waveClock + dt * 4.5
-	for _, item in ipairs(ShapeItems) do
-		local obj = item.obj
-		if obj and obj.Parent then
-			local yPos = obj.AbsolutePosition.Y
-			local t = (math.sin(waveClock - yPos * 0.035) + 1) * 0.5
-			local radPx = 2 + t * 12
-
-			local corner = obj:FindFirstChildOfClass("UICorner")
-			if not corner then
-				corner = Instance.new("UICorner")
-				corner.Parent = obj
-			end
-			corner.CornerRadius = UDim.new(0, math.floor(radPx))
-
-			if State.AlternatingColor then
-				local c = PINK_COL:Lerp(GREEN_COL, t)
-				if item.role == "pill" then
-					local active = item.getActive and item.getActive()
-					obj.BackgroundColor3 = active and c or Color3.fromRGB(45, 52, 74):Lerp(Color3.fromRGB(35, 58, 48), t)
-				elseif item.role == "fill" then
-					obj.BackgroundColor3 = c
-				elseif item.role == "tabBtn" and ActiveTabBtn == obj then
-					obj.BackgroundColor3 = c
-				elseif item.role == "playerRow" and State.SelectedTPPlayer == item.plr then
-					obj.BackgroundColor3 = c
-				end
-			end
-		end
-	end
-end
+local colorClock = 0
 
 Track(RunService.RenderStepped:Connect(function(dt)
 	if not State.Alive then return end
 	local cam = Workspace.CurrentCamera
 	if not cam then return end
 
-	UpdateVerticalShapeWave(dt)
+	if State.AlternatingColor then
+		colorClock = colorClock + dt * 3.2
+		local t = (math.sin(colorClock) + 1) * 0.5
+		local activeCol = PINK_COL:Lerp(GREEN_COL, t)
+		ApplyTheme(activeCol, GREEN_COL:Lerp(PINK_COL, t))
+	end
 
 	local vp = cam.ViewportSize
 	local center = Vector2.new(vp.X * 0.5, vp.Y * 0.5)
