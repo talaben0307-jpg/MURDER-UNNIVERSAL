@@ -82,6 +82,9 @@ local State = {
 
 	JumpEnabled = false,
 	JumpValue = 80,
+
+	BGImageId = "",
+	BGTransparency = 0.45,
 }
 
 local function Track(conn)
@@ -89,6 +92,19 @@ local function Track(conn)
 		table.insert(State.Conns, conn)
 	end
 	return conn
+end
+
+local function NormalizeAssetId(raw)
+	local s = tostring(raw or ""):gsub("^%s+", ""):gsub("%s+$", "")
+	if s == "" then return "" end
+	if s:match("^rbxassetid://") or s:match("^rbxasset://") or s:match("^http") then
+		return s
+	end
+	local digits = s:match("%d+")
+	if digits then
+		return "rbxassetid://" .. digits
+	end
+	return s
 end
 
 local function IsSameTeam(plr)
@@ -455,7 +471,7 @@ local ToggleBtn = Instance.new("TextButton")
 ToggleBtn.Size = UDim2.fromOffset(52, 52)
 ToggleBtn.Position = UDim2.new(0, 16, 0.5, -26)
 ToggleBtn.BackgroundColor3 = Color3.fromRGB(10, 12, 20)
-ToggleBtn.Text = "ZLX"
+ToggleBtn.Text = "CPZ"
 ToggleBtn.Font = Enum.Font.GothamBlack
 ToggleBtn.TextSize = 13
 ToggleBtn.TextColor3 = Color3.fromRGB(245, 250, 255)
@@ -586,12 +602,24 @@ MainFrame.AnchorPoint = Vector2.new(0.5, 0.5)
 MainFrame.Size = UDim2.fromOffset(656, 444)
 MainFrame.Position = UDim2.new(0.5, 0, 0.5, -48)
 MainFrame.BackgroundColor3 = Color3.fromRGB(10, 12, 20)
-MainFrame.BackgroundTransparency = 1
+MainFrame.BackgroundTransparency = 0
 MainFrame.BorderSizePixel = 0
 MainFrame.ClipsDescendants = true
 MainFrame.Visible = false
 MainFrame.Parent = ScreenGui
 Instance.new("UICorner", MainFrame).CornerRadius = UDim.new(0, 10)
+
+local CustomWallpaper = Instance.new("ImageLabel")
+CustomWallpaper.Name = "CustomWallpaper"
+CustomWallpaper.Size = UDim2.fromScale(1, 1)
+CustomWallpaper.Position = UDim2.fromScale(0, 0)
+CustomWallpaper.BackgroundTransparency = 1
+CustomWallpaper.ScaleType = Enum.ScaleType.Crop
+CustomWallpaper.Image = ""
+CustomWallpaper.ImageTransparency = State.BGTransparency
+CustomWallpaper.ZIndex = 0
+CustomWallpaper.Visible = false
+CustomWallpaper.Parent = MainFrame
 
 local MainGrad = Instance.new("UIGradient")
 MainGrad.Color = ColorSequence.new({
@@ -627,7 +655,9 @@ end
 local TopBar = Instance.new("Frame")
 TopBar.Size = UDim2.new(1, 0, 0, 44)
 TopBar.BackgroundColor3 = Color3.fromRGB(16, 20, 34)
+TopBar.BackgroundTransparency = 0.25
 TopBar.BorderSizePixel = 0
+TopBar.ZIndex = 2
 TopBar.Parent = MainFrame
 
 local TopLine = Instance.new("Frame")
@@ -635,6 +665,7 @@ TopLine.Size = UDim2.new(1, 0, 0, 2)
 TopLine.Position = UDim2.new(0, 0, 1, -2)
 TopLine.BackgroundColor3 = State.AccentColor
 TopLine.BorderSizePixel = 0
+TopLine.ZIndex = 3
 TopLine.Parent = TopBar
 
 local TitleLabel = Instance.new("TextLabel")
@@ -645,7 +676,8 @@ TitleLabel.Font = Enum.Font.GothamBlack
 TitleLabel.TextSize = 14
 TitleLabel.TextColor3 = Color3.fromRGB(245, 250, 255)
 TitleLabel.TextXAlignment = Enum.TextXAlignment.Left
-TitleLabel.Text = "zenxhub/mm edittion"
+TitleLabel.Text = "CPZ // zenxhub/mm edittion"
+TitleLabel.ZIndex = 3
 TitleLabel.Parent = TopBar
 
 local MinBtn = Instance.new("TextButton")
@@ -657,6 +689,7 @@ MinBtn.Font = Enum.Font.GothamBold
 MinBtn.TextSize = 14
 MinBtn.TextColor3 = Color3.fromRGB(245, 250, 255)
 MinBtn.AutoButtonColor = false
+MinBtn.ZIndex = 3
 MinBtn.Parent = TopBar
 Instance.new("UICorner", MinBtn).CornerRadius = UDim.new(0, 6)
 
@@ -669,6 +702,7 @@ CloseBtn.Font = Enum.Font.GothamBold
 CloseBtn.TextSize = 12
 CloseBtn.TextColor3 = Color3.new(1, 1, 1)
 CloseBtn.AutoButtonColor = false
+CloseBtn.ZIndex = 3
 CloseBtn.Parent = TopBar
 Instance.new("UICorner", CloseBtn).CornerRadius = UDim.new(0, 6)
 
@@ -683,13 +717,11 @@ local function SetHubVisible(show)
 
 	if show then
 		MainFrame.Visible = true
-		MainFrame.BackgroundTransparency = 1
 		MainFrame.Position = UDim2.new(MainFrame.Position.X.Scale, MainFrame.Position.X.Offset, 0.5, -48)
 		local tw = TweenService:Create(
 			MainFrame,
 			TweenInfo.new(0.28, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
 			{
-				BackgroundTransparency = 0,
 				Position = UDim2.new(MainFrame.Position.X.Scale, MainFrame.Position.X.Offset, 0.5, 0),
 			}
 		)
@@ -699,7 +731,6 @@ local function SetHubVisible(show)
 			MainFrame,
 			TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
 			{
-				BackgroundTransparency = 1,
 				Position = UDim2.new(MainFrame.Position.X.Scale, MainFrame.Position.X.Offset, 0.5, -32),
 			}
 		)
@@ -742,7 +773,6 @@ local function VerifyKey()
 			KeyFrame,
 			TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
 			{
-				BackgroundTransparency = 1,
 				Position = UDim2.new(0.5, 0, 0.5, 25),
 			}
 		)
@@ -797,9 +827,11 @@ local Sidebar = Instance.new("ScrollingFrame")
 Sidebar.Size = UDim2.new(0, 152, 1, -54)
 Sidebar.Position = UDim2.new(0, 8, 0, 49)
 Sidebar.BackgroundColor3 = Color3.fromRGB(15, 19, 32)
+Sidebar.BackgroundTransparency = 0.25
 Sidebar.BorderSizePixel = 0
 Sidebar.ScrollBarThickness = 2
 Sidebar.CanvasSize = UDim2.new(0, 0, 0, 0)
+Sidebar.ZIndex = 2
 Sidebar.Parent = MainFrame
 Instance.new("UICorner", Sidebar).CornerRadius = UDim.new(0, 8)
 
@@ -822,6 +854,7 @@ local PageArea = Instance.new("Frame")
 PageArea.Size = UDim2.new(1, -170, 1, -54)
 PageArea.Position = UDim2.new(0, 164, 0, 49)
 PageArea.BackgroundTransparency = 1
+PageArea.ZIndex = 2
 PageArea.Parent = MainFrame
 
 local ActivePage, ActiveTabBtn
@@ -856,15 +889,32 @@ local function ApplyTheme(primary, secondary)
 	end
 end
 
+local function ApplyWallpaper(rawId)
+	local norm = NormalizeAssetId(rawId)
+	State.BGImageId = norm
+	if norm ~= "" then
+		CustomWallpaper.Image = norm
+		CustomWallpaper.ImageTransparency = State.BGTransparency
+		CustomWallpaper.Visible = true
+		MainGrad.Enabled = false
+	else
+		CustomWallpaper.Image = ""
+		CustomWallpaper.Visible = false
+		MainGrad.Enabled = true
+	end
+end
+
 local function CreateTab(name)
 	local tabBtn = Instance.new("TextButton")
 	tabBtn.Size = UDim2.new(1, 0, 0, 33)
 	tabBtn.BackgroundColor3 = Color3.fromRGB(22, 27, 45)
+	tabBtn.BackgroundTransparency = 0.18
 	tabBtn.Text = name
 	tabBtn.Font = Enum.Font.GothamBold
 	tabBtn.TextSize = 11
 	tabBtn.TextColor3 = Color3.fromRGB(165, 178, 208)
 	tabBtn.AutoButtonColor = false
+	tabBtn.ZIndex = 3
 	tabBtn.Parent = Sidebar
 	RegisterBorder(tabBtn, 6)
 
@@ -875,6 +925,7 @@ local function CreateTab(name)
 	page.ScrollBarThickness = 2
 	page.CanvasSize = UDim2.new(0, 0, 0, 0)
 	page.Visible = false
+	page.ZIndex = 3
 	page.Parent = PageArea
 
 	local pad = Instance.new("UIPadding")
@@ -925,6 +976,7 @@ local function CreateTab(name)
 		l.TextColor3 = State.ThemeColor
 		l.TextXAlignment = Enum.TextXAlignment.Left
 		l.Text = string.upper(text)
+		l.ZIndex = 4
 		l.Parent = page
 		table.insert(ThemeCallbacks, function(col) l.TextColor3 = col end)
 	end
@@ -934,6 +986,8 @@ local function CreateTab(name)
 		local row = Instance.new("Frame")
 		row.Size = UDim2.new(1, 0, 0, 34)
 		row.BackgroundColor3 = Color3.fromRGB(19, 24, 40)
+		row.BackgroundTransparency = 0.22
+		row.ZIndex = 4
 		row.Parent = page
 		RegisterBorder(row, 6)
 
@@ -946,12 +1000,14 @@ local function CreateTab(name)
 		lbl.TextColor3 = Color3.fromRGB(240, 245, 255)
 		lbl.TextXAlignment = Enum.TextXAlignment.Left
 		lbl.Text = text
+		lbl.ZIndex = 5
 		lbl.Parent = row
 
 		local pill = Instance.new("Frame")
 		pill.Size = UDim2.fromOffset(38, 18)
 		pill.Position = UDim2.new(1, -48, 0.5, -9)
 		pill.BackgroundColor3 = val and State.ThemeColor or Color3.fromRGB(45, 52, 74)
+		pill.ZIndex = 5
 		pill.Parent = row
 		Instance.new("UICorner", pill).CornerRadius = UDim.new(1, 0)
 
@@ -959,6 +1015,7 @@ local function CreateTab(name)
 		knob.Size = UDim2.fromOffset(12, 12)
 		knob.Position = val and UDim2.new(1, -15, 0.5, -6) or UDim2.new(0, 3, 0.5, -6)
 		knob.BackgroundColor3 = Color3.new(1, 1, 1)
+		knob.ZIndex = 6
 		knob.Parent = pill
 		Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
 
@@ -977,6 +1034,7 @@ local function CreateTab(name)
 		hit.Size = UDim2.fromScale(1, 1)
 		hit.BackgroundTransparency = 1
 		hit.Text = ""
+		hit.ZIndex = 7
 		hit.Parent = row
 		hit.MouseButton1Click:Connect(function()
 			SetState(not val, true)
@@ -993,6 +1051,8 @@ local function CreateTab(name)
 		local row = Instance.new("Frame")
 		row.Size = UDim2.new(1, 0, 0, 44)
 		row.BackgroundColor3 = Color3.fromRGB(19, 24, 40)
+		row.BackgroundTransparency = 0.22
+		row.ZIndex = 4
 		row.Parent = page
 		RegisterBorder(row, 6)
 
@@ -1005,6 +1065,7 @@ local function CreateTab(name)
 		lbl.TextColor3 = Color3.fromRGB(240, 245, 255)
 		lbl.TextXAlignment = Enum.TextXAlignment.Left
 		lbl.Text = text
+		lbl.ZIndex = 5
 		lbl.Parent = row
 
 		local vLbl = Instance.new("TextLabel")
@@ -1016,6 +1077,7 @@ local function CreateTab(name)
 		vLbl.TextColor3 = State.ThemeColor
 		vLbl.TextXAlignment = Enum.TextXAlignment.Right
 		vLbl.Text = tostring(val)
+		vLbl.ZIndex = 5
 		vLbl.Parent = row
 		table.insert(ThemeCallbacks, function(col) vLbl.TextColor3 = col end)
 
@@ -1025,6 +1087,7 @@ local function CreateTab(name)
 		bar.BackgroundColor3 = Color3.fromRGB(40, 46, 68)
 		bar.Text = ""
 		bar.AutoButtonColor = false
+		bar.ZIndex = 5
 		bar.Parent = row
 		Instance.new("UICorner", bar).CornerRadius = UDim.new(1, 0)
 
@@ -1032,6 +1095,7 @@ local function CreateTab(name)
 		fill.Size = UDim2.new(math.clamp((val - minV) / math.max(maxV - minV, 0.001), 0, 1), 0, 1, 0)
 		fill.BackgroundColor3 = State.ThemeColor
 		fill.BorderSizePixel = 0
+		fill.ZIndex = 6
 		fill.Parent = bar
 		Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
 		table.insert(ThemeCallbacks, function(col) fill.BackgroundColor3 = col end)
@@ -1077,17 +1141,40 @@ local function CreateTab(name)
 		local btn = Instance.new("TextButton")
 		btn.Size = UDim2.new(1, 0, 0, 32)
 		btn.BackgroundColor3 = Color3.fromRGB(24, 30, 48)
+		btn.BackgroundTransparency = 0.18
 		btn.Text = text
 		btn.Font = Enum.Font.GothamBold
 		btn.TextSize = 11
 		btn.TextColor3 = Color3.fromRGB(245, 250, 255)
 		btn.AutoButtonColor = false
+		btn.ZIndex = 4
 		btn.Parent = page
 		RegisterBorder(btn, 6)
 		btn.MouseButton1Click:Connect(function()
 			if cb then cb() end
 		end)
 		return btn
+	end
+
+	function api:Input(placeholder, cb)
+		local box = Instance.new("TextBox")
+		box.Size = UDim2.new(1, 0, 0, 34)
+		box.BackgroundColor3 = Color3.fromRGB(18, 22, 38)
+		box.BackgroundTransparency = 0.18
+		box.PlaceholderText = placeholder
+		box.PlaceholderColor3 = Color3.fromRGB(115, 130, 160)
+		box.Text = ""
+		box.ClearTextOnFocus = false
+		box.Font = Enum.Font.GothamBold
+		box.TextSize = 11
+		box.TextColor3 = Color3.fromRGB(255, 255, 255)
+		box.ZIndex = 4
+		box.Parent = page
+		RegisterBorder(box, 6)
+		box.FocusLost:Connect(function()
+			if cb then cb(box.Text) end
+		end)
+		return box
 	end
 
 	return api, page
@@ -1154,7 +1241,7 @@ FOVTab:Toggle("FOV Wall Check", true, function(v)
 	State.FOVWallCheck = v
 end)
 
-local ESPTab = CreateTab("ESP & Color")
+local ESPTab = CreateTab("ESP & BG")
 ESPTab:Label("ESP Visuals")
 ESPTab:Toggle("Enable ESP", false, function(v)
 	State.ESPEnabled = v
@@ -1181,6 +1268,18 @@ ESPTab:Slider("Min ESP Distance", 0, 500, 10, 0, function(v)
 end)
 ESPTab:Slider("Max ESP Distance", 100, 1500, 25, 700, function(v)
 	State.ESPMaxDist = math.max(v, State.ESPMinDist)
+end)
+
+ESPTab:Label("Custom Menu Wallpaper")
+ESPTab:Input("Paste Image ID or rbxassetid://...", function(txt)
+	ApplyWallpaper(txt)
+end)
+ESPTab:Slider("Wallpaper Transparency", 0, 0.9, 0.05, 0.45, function(v)
+	State.BGTransparency = v
+	CustomWallpaper.ImageTransparency = v
+end)
+ESPTab:Button("Clear Custom Wallpaper", function()
+	ApplyWallpaper("")
 end)
 
 ESPTab:Label("Pink / Green Color Mode")
@@ -1215,10 +1314,12 @@ end)
 local SelectedLabel = Instance.new("TextLabel")
 SelectedLabel.Size = UDim2.new(1, 0, 0, 24)
 SelectedLabel.BackgroundColor3 = Color3.fromRGB(16, 20, 34)
+SelectedLabel.BackgroundTransparency = 0.2
 SelectedLabel.Font = Enum.Font.GothamBold
 SelectedLabel.TextSize = 11
 SelectedLabel.TextColor3 = State.ThemeColor
 SelectedLabel.Text = "Target: None"
+SelectedLabel.ZIndex = 4
 SelectedLabel.Parent = TPPage
 RegisterBorder(SelectedLabel, 6)
 table.insert(ThemeCallbacks, function(col) SelectedLabel.TextColor3 = col end)
@@ -1226,7 +1327,9 @@ table.insert(ThemeCallbacks, function(col) SelectedLabel.TextColor3 = col end)
 local PlayerListFrame = Instance.new("Frame")
 PlayerListFrame.Size = UDim2.new(1, 0, 0, 150)
 PlayerListFrame.BackgroundColor3 = Color3.fromRGB(15, 19, 32)
+PlayerListFrame.BackgroundTransparency = 0.2
 PlayerListFrame.BorderSizePixel = 0
+PlayerListFrame.ZIndex = 4
 PlayerListFrame.Parent = TPPage
 RegisterBorder(PlayerListFrame, 6)
 
@@ -1237,6 +1340,7 @@ PlayerScroll.BackgroundTransparency = 1
 PlayerScroll.BorderSizePixel = 0
 PlayerScroll.ScrollBarThickness = 2
 PlayerScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+PlayerScroll.ZIndex = 5
 PlayerScroll.Parent = PlayerListFrame
 
 local PlayerListLayout = Instance.new("UIListLayout")
@@ -1262,11 +1366,13 @@ local function RefreshPlayerList()
 			local btn = Instance.new("TextButton")
 			btn.Size = UDim2.new(1, 0, 0, 28)
 			btn.BackgroundColor3 = (State.SelectedTPPlayer == plr) and State.ThemeColor or Color3.fromRGB(24, 30, 48)
+			btn.BackgroundTransparency = 0.15
 			btn.Text = plr.DisplayName .. " (@" .. plr.Name .. ")"
 			btn.Font = Enum.Font.GothamBold
 			btn.TextSize = 11
 			btn.TextColor3 = (State.SelectedTPPlayer == plr) and Color3.fromRGB(8, 10, 16) or Color3.fromRGB(235, 242, 255)
 			btn.AutoButtonColor = false
+			btn.ZIndex = 6
 			btn.Parent = PlayerScroll
 			RegisterBorder(btn, 5)
 			PlayerRowButtons[plr] = btn
