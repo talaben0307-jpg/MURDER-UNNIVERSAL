@@ -1,3 +1,4 @@
+--[[ CPZ // ZenxHub MM Edition  (bản làm lại: Cyberpunk RGB, bo góc, ESP đúng kích thước hitbox, tab Chẩn đoán & Sửa lỗi) ]]
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
@@ -5,6 +6,8 @@ local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 local CoreGui = game:GetService("CoreGui")
 local HttpService = game:GetService("HttpService")
+local Lighting = game:GetService("Lighting")
+local StatsService = game:GetService("Stats")
 local VIM
 pcall(function() VIM = game:GetService("VirtualInputManager") end)
 
@@ -41,14 +44,20 @@ local State = {
 	Body = { Enabled = false, Size = 5, Highlight = true, TeamCheck = true, ShowBox = true },
 	Trigger = { Enabled = false, TeamCheck = true, Delay = 0.05, Last = 0 },
 	AutoHit = { Enabled = false, TeamCheck = true, Range = 12, Delay = 0.08, Last = 0 },
-	Aim = { Enabled = false, ShowFOV = true, Radius = 150, TeamCheck = true, WallCheck = true, Smooth = 0.25, OnlyLocked = true, AimHead = true },
-	ESP = { Enabled = false, Highlight = true, CharBox = true, Corner = true, Tracer = true, Tag = true, Health = true, TeamCheck = true, Min = 0, Max = 900 },
+	Aim = { Enabled = false, ShowFOV = true, Radius = 150, TeamCheck = true, WallCheck = true, Smooth = 0.25, OnlyLocked = true, AimHead = true, Predict = 0, Priority = 1, HoldRMB = false },
+	ESP = { Enabled = false, Highlight = true, CharBox = true, Corner = true, Tracer = true, Tag = true, Health = true, Skeleton = false, TeamCheck = true, Min = 0, Max = 900 },
 	Highlights = {}, GuiESP = {},
+	World = { Fullbright = false, NoFog = false, NoPost = false, FPSBoost = false },
+	FOV = { Enabled = false, Value = 90, Orig = 70 }, Zoom = { Enabled = false, Max = 128 }, Grav = { Enabled = false, Value = 196.2 },
+	Fly = { Enabled = false, Speed = 60 }, InfJump = false, Bhop = false, AntiAFK = false, ClickTP = false, Spectate = false, Waypoints = {},
+	Crosshair = { Enabled = false, Size = 8, Gap = 4, Thick = 2, Dot = true }, Radar = { Enabled = false, Range = 200 }, Watermark = true,
 	Target = nil, TPDist = 4,
 	Noclip = false, Speed = { Enabled = false, Value = 32 }, Jump = { Enabled = false, Value = 80 },
 	Wave = true, WaveSpeed = 0.12, Primary = CYAN, Accent = PURPLE,
+	PanelFade = 0, AntiVoid = { Enabled = false, Margin = 80, Safe = nil },
+	Follow = { Mode = "None", Dist = 4, Height = 0, Speed = 15, Radius = 8, OrbitSpeed = 120, OrbitHeight = 0, Dir = 1, Angle = 0 },
 	BGTransparency = 0.55, Overlay = 0.45, UIScaleMul = 1,
-	Keys = { UI = Enum.KeyCode.RightShift, TP = Enum.KeyCode.T, Trigger = Enum.KeyCode.F, AutoHit = Enum.KeyCode.G },
+	Keys = { UI = Enum.KeyCode.RightShift, TP = Enum.KeyCode.T, Trigger = Enum.KeyCode.F, AutoHit = Enum.KeyCode.G, Fly = Enum.KeyCode.X, Panic = Enum.KeyCode.End },
 }
 
 local function Track(c) if c then table.insert(State.Conns, c) end return c end
@@ -117,6 +126,25 @@ local function Round(o, r) return New("UICorner", { CornerRadius = UDim.new(0, r
 local function Stroke(o, th, col) return New("UIStroke", { Thickness = th, Color = col, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, o) end
 local function Tween(o, t, props) TweenService:Create(o, TweenInfo.new(t, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), props):Play() end
 
+-- Độ mờ của các HỘP (không đụng tới chữ): 0 = giữ nguyên, 1 = trong suốt hoàn toàn
+local Panels = {}
+local function PanelT(base) return 1 - (1 - base) * (1 - State.PanelFade) end
+local function Panel(inst, base)
+	table.insert(Panels, { inst, base })
+	inst.BackgroundTransparency = PanelT(base)
+	return inst
+end
+local function ApplyPanelFade()
+	local keep = {}
+	for _, p in ipairs(Panels) do
+		if p[1].Parent then
+			p[1].BackgroundTransparency = PanelT(p[2])
+			table.insert(keep, p)
+		end
+	end
+	Panels = keep
+end
+
 ------------------------------------------------------------------ HITBOX (Đầu + Thân người thường)
 local HB = {
 	Head = { Cfg = State.Head, Cache = {}, Sel = "CPZ_HeadSel", Get = function(c) return c:FindFirstChild("Head") end },
@@ -134,7 +162,7 @@ local function RestorePart(part, cache, selName)
 	if not part or not part.Parent then return end
 	if saved then
 		pcall(function()
-			part.Size, part.Transparency, part.CanCollide, part.Massless = saved.Size, saved.Transparency, saved.CanCollide, saved.Massless
+			part.Size, part.Transparency, part.CanCollide = saved.Size, saved.Transparency, saved.CanCollide
 		end)
 	end
 	local sel = part:FindFirstChild(selName)
@@ -148,14 +176,16 @@ local function ApplyPart(part, on, size, highlight, cache, selName)
 		return
 	end
 	if not cache[part] then
-		cache[part] = { Size = part.Size, Transparency = part.Transparency, CanCollide = part.CanCollide, Massless = part.Massless }
+		cache[part] = { Size = part.Size, Transparency = part.Transparency, CanCollide = part.CanCollide }
 	end
 	local sz = math.clamp(size, 1, 25)
+	local wantSize, wantTransp = Vector3.new(sz, sz, sz), highlight and 0.65 or 1
+	-- Chỉ ghi khi giá trị khác: ghi lặp lại làm engine reset nội suy mạng của người chơi khác (gây đứng hình)
+	-- Không đụng Massless: đổi Massless của HRP khiến engine đổi root part -> vị trí replicate bị kẹt
 	pcall(function()
-		part.Size = Vector3.new(sz, sz, sz)
-		part.CanCollide = false
-		part.Massless = true
-		part.Transparency = highlight and 0.65 or 1
+		if part.Size ~= wantSize then part.Size = wantSize end
+		if part.CanCollide then part.CanCollide = false end
+		if part.Transparency ~= wantTransp then part.Transparency = wantTransp end
 	end)
 	local sel = part:FindFirstChild(selName)
 	if highlight then
@@ -304,6 +334,15 @@ local function CharBounds(char)
 	return CFrame.new((mn + mx) / 2), mx - mn
 end
 
+local BONES15 = {
+	{ "Head", "UpperTorso" }, { "UpperTorso", "LowerTorso" },
+	{ "UpperTorso", "LeftUpperArm" }, { "LeftUpperArm", "LeftLowerArm" }, { "LeftLowerArm", "LeftHand" },
+	{ "UpperTorso", "RightUpperArm" }, { "RightUpperArm", "RightLowerArm" }, { "RightLowerArm", "RightHand" },
+	{ "LowerTorso", "LeftUpperLeg" }, { "LeftUpperLeg", "LeftLowerLeg" }, { "LeftLowerLeg", "LeftFoot" },
+	{ "LowerTorso", "RightUpperLeg" }, { "RightUpperLeg", "RightLowerLeg" }, { "RightLowerLeg", "RightFoot" },
+}
+local BONES6 = { { "Head", "Torso" }, { "Torso", "Left Arm" }, { "Torso", "Right Arm" }, { "Torso", "Left Leg" }, { "Torso", "Right Leg" } }
+
 local function CreateEntry(plr)
 	if plr == LocalPlayer or State.GuiESP[plr] then return end
 	local c = New("Frame", { Name = "ESP_" .. plr.Name, Size = UDim2.fromOffset(0, 0), BackgroundTransparency = 1, BorderSizePixel = 0, Visible = false, ZIndex = 2 }, ESPLayer)
@@ -313,6 +352,8 @@ local function CreateEntry(plr)
 	e.HpBg = New("Frame", { BackgroundColor3 = Color3.fromRGB(10, 10, 14), BorderSizePixel = 0, ZIndex = 2 }, c)
 	e.HpFill = New("Frame", { AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromScale(0, 1), BorderSizePixel = 0, ZIndex = 3 }, e.HpBg)
 	e.Tag = New("TextLabel", { AnchorPoint = Vector2.new(0.5, 1), BackgroundTransparency = 1, Font = Enum.Font.GothamBlack, TextSize = 12, TextStrokeTransparency = 0.15, TextStrokeColor3 = Color3.fromRGB(5, 7, 14), ZIndex = 3 }, c)
+	e.Bones = {}
+	for i = 1, 14 do e.Bones[i] = New("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), BorderSizePixel = 0, Visible = false, ZIndex = 2 }, c) end
 	State.GuiESP[plr] = e
 end
 
@@ -364,7 +405,12 @@ local function FindAimTarget(cam, center)
 				local sp, on = cam:WorldToViewportPoint(part.Position)
 				if on and sp.Z > 0 then
 					local d = (Vector2.new(sp.X, sp.Y) - center).Magnitude
-					if d <= State.Aim.Radius and d < bestD and Visible(cam, part, char) then best, bestD = part, d end
+					if d <= State.Aim.Radius then
+						local score = d
+						if State.Aim.Priority == 2 then score = (part.Position - cam.CFrame.Position).Magnitude
+						elseif State.Aim.Priority == 3 then score = hum.Health end
+						if score < bestD and Visible(cam, part, char) then best, bestD = part, score end
+					end
 				end
 			end
 		end
@@ -375,11 +421,14 @@ end
 local function AimStep()
 	local cam = Workspace.CurrentCamera
 	if not (State.Unlocked and State.Aim.Enabled and cam) or not InLockMode(cam) then State.LockedPart = nil return end
+	if State.Aim.HoldRMB and not UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then State.LockedPart = nil return end
 	local vp = cam.ViewportSize
 	local part = FindAimTarget(cam, Vector2.new(vp.X / 2, vp.Y / 2))
 	State.LockedPart = part
 	if part then
-		cam.CFrame = cam.CFrame:Lerp(CFrame.lookAt(cam.CFrame.Position, part.Position), math.clamp(State.Aim.Smooth, 0.05, 1))
+		local pos = part.Position
+		if State.Aim.Predict > 0 then pos = pos + part.AssemblyLinearVelocity * State.Aim.Predict end
+		cam.CFrame = cam.CFrame:Lerp(CFrame.lookAt(cam.CFrame.Position, pos), math.clamp(State.Aim.Smooth, 0.05, 1))
 	end
 end
 
@@ -462,6 +511,7 @@ local KeyStatus = New("TextLabel", { Size = UDim2.new(1, -36, 0, 20), Position =
 ------------------------------------------------------------------ CỬA SỔ CHÍNH
 local MainFrame = New("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(676, 458), Position = UDim2.fromScale(0.5, 0.5), BackgroundColor3 = BG_DARK, BorderSizePixel = 0, ClipsDescendants = true, Visible = false, ZIndex = 5 }, ScreenGui)
 Round(MainFrame, 18)
+Panel(MainFrame, 0)
 local MainStroke = Stroke(MainFrame, 2, Color3.new(1, 1, 1))
 local MainStrokeGrad = New("UIGradient", {}, MainStroke)
 local MainGrad = New("UIGradient", { Rotation = 135, Color = ColorSequence.new({
@@ -502,6 +552,7 @@ local function SetHubVisible(show)
 end
 
 local TopBar = New("Frame", { Size = UDim2.new(1, 0, 0, 46), BackgroundColor3 = Color3.fromRGB(14, 18, 34), BackgroundTransparency = 0.1, BorderSizePixel = 0, ZIndex = 6 }, MainFrame)
+Panel(TopBar, 0.1)
 local TopLine = New("Frame", { Size = UDim2.new(1, -36, 0, 2), Position = UDim2.new(0, 18, 1, -2), BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0, ZIndex = 7 }, TopBar)
 Round(TopLine, 2)
 local TopLineGrad = New("UIGradient", {}, TopLine)
@@ -539,6 +590,7 @@ KeyBox.FocusLost:Connect(function(enter) if enter then VerifyKey() end end)
 
 local Sidebar = New("ScrollingFrame", { Size = UDim2.new(0, 160, 1, -58), Position = UDim2.new(0, 10, 0, 52), BackgroundColor3 = Color3.fromRGB(13, 16, 30), BackgroundTransparency = 0.1, BorderSizePixel = 0, ScrollBarThickness = 3, CanvasSize = UDim2.new(), ZIndex = 6 }, MainFrame)
 Round(Sidebar, 14)
+Panel(Sidebar, 0.1)
 local SideStroke = Stroke(Sidebar, 1.2, PURPLE)
 New("UIPadding", { PaddingTop = UDim.new(0, 6), PaddingBottom = UDim.new(0, 6), PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 6) }, Sidebar)
 local SideList = New("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, Sidebar)
@@ -558,10 +610,12 @@ local function OnTheme(fn) table.insert(ThemeCallbacks, fn) end
 
 ------------------------------------------------------------------ THƯ VIỆN UI
 local ActivePage, ActiveBtn
+local Registry = {}
 
 local function CreateTab(name)
 	local btn = New("TextButton", { Size = UDim2.new(1, 0, 0, 36), BackgroundColor3 = Color3.fromRGB(20, 25, 44), BackgroundTransparency = 0.05, Text = name, Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Color3.fromRGB(215, 226, 248), TextTruncate = Enum.TextTruncate.AtEnd, AutoButtonColor = false, ZIndex = 7 }, Sidebar)
 	Round(btn, 12)
+	Panel(btn, 0.05)
 	local page = New("ScrollingFrame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 3, CanvasSize = UDim2.new(), Visible = false, ZIndex = 7 }, PageArea)
 	New("UIPadding", { PaddingRight = UDim.new(0, 6), PaddingBottom = UDim.new(0, 10) }, page)
 	local layout = New("UIListLayout", { Padding = UDim.new(0, 7), SortOrder = Enum.SortOrder.LayoutOrder }, page)
@@ -583,6 +637,7 @@ local function CreateTab(name)
 		local r = New("Frame", { Size = UDim2.new(1, 0, 0, h), BackgroundColor3 = ROW_BG, BackgroundTransparency = transp or 0.06, ZIndex = 8 }, page)
 		Round(r, 12)
 		Stroke(r, 1.1, ROW_STROKE)
+		Panel(r, transp or 0.06)
 		return r
 	end
 	local function Text(parent, props)
@@ -600,6 +655,7 @@ local function CreateTab(name)
 	function api:Label(text)
 		local h = New("Frame", { Size = UDim2.new(1, 0, 0, 24), BackgroundColor3 = Color3.fromRGB(14, 18, 32), BackgroundTransparency = 0.15, BorderSizePixel = 0, ZIndex = 8 }, page)
 		Round(h, 10)
+		Panel(h, 0.15)
 		local l = Text(h, { Size = UDim2.new(1, -16, 1, 0), Position = UDim2.new(0, 10, 0, 0), Font = Enum.Font.GothamBlack, TextSize = 11, TextColor3 = State.Primary, Text = text })
 		OnTheme(function(p) l.TextColor3 = p end)
 	end
@@ -608,6 +664,7 @@ local function CreateTab(name)
 		local r = New("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundColor3 = ROW_BG, BackgroundTransparency = 0.06, ZIndex = 8 }, page)
 		Round(r, 12)
 		Stroke(r, 1.1, ROW_STROKE)
+		Panel(r, 0.06)
 		New("UIPadding", { PaddingTop = UDim.new(0, 8), PaddingBottom = UDim.new(0, 8), PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 12) }, r)
 		local l = New("TextLabel", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, Font = Enum.Font.Gotham, TextSize = 12, TextColor3 = Color3.fromRGB(215, 226, 248), TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, Text = text, ZIndex = 9 }, r)
 		return { SetText = function(_, t) l.Text = t end }
@@ -634,7 +691,9 @@ local function CreateTab(name)
 		end
 		local hit = New("TextButton", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "", ZIndex = 11 }, r)
 		hit.MouseButton1Click:Connect(function() Set(not val) end)
-		return { Set = function(_, v, s) Set(v, s) end, Get = function() return val end }
+		local ctl = { Set = function(_, v, s) Set(v, s) end, Get = function() return val end }
+		table.insert(Registry, { Key = name .. "|" .. text, Kind = "T", Ctl = ctl, Default = default == true })
+		return ctl
 	end
 
 	function api:Slider(text, minV, maxV, step, default, cb)
@@ -665,16 +724,19 @@ local function CreateTab(name)
 		Track(UserInputService.InputEnded:Connect(function(i)
 			if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then drag = false end
 		end))
-		return { Set = function(_, v, s) Set(v, s) end, Get = function() return val end }
+		local ctl = { Set = function(_, v, s) Set(v, s) end, Get = function() return val end }
+		table.insert(Registry, { Key = name .. "|" .. text, Kind = "S", Ctl = ctl })
+		return ctl
 	end
 
 	function api:Button(text, cb)
 		local b = New("TextButton", { Size = UDim2.new(1, 0, 0, 36), BackgroundColor3 = Color3.fromRGB(22, 28, 50), BackgroundTransparency = 0.05, Text = text, Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Color3.new(1, 1, 1), TextTruncate = Enum.TextTruncate.AtEnd, AutoButtonColor = false, ZIndex = 8 }, page)
 		Round(b, 12)
+		Panel(b, 0.05)
 		local st = Stroke(b, 1.2, ROW_STROKE)
 		OnTheme(function(p) st.Color = p end)
-		b.MouseEnter:Connect(function() Tween(b, 0.1, { BackgroundTransparency = 0.5 }) end)
-		b.MouseLeave:Connect(function() Tween(b, 0.1, { BackgroundTransparency = 0.05 }) end)
+		b.MouseEnter:Connect(function() Tween(b, 0.1, { BackgroundTransparency = PanelT(0.5) }) end)
+		b.MouseLeave:Connect(function() Tween(b, 0.1, { BackgroundTransparency = PanelT(0.05) }) end)
 		b.MouseButton1Click:Connect(function() if cb then Safe("Button:" .. text, cb) end end)
 		return b
 	end
@@ -682,6 +744,7 @@ local function CreateTab(name)
 	function api:Input(placeholder, defaultText, cb)
 		local box = New("TextBox", { Size = UDim2.new(1, 0, 0, 38), BackgroundColor3 = Color3.fromRGB(14, 18, 32), BackgroundTransparency = 0.05, PlaceholderText = placeholder, PlaceholderColor3 = Color3.fromRGB(140, 155, 185), Text = defaultText or "", ClearTextOnFocus = false, Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Color3.new(1, 1, 1), TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 8 }, page)
 		Round(box, 12)
+		Panel(box, 0.05)
 		Stroke(box, 1.1, ROW_STROKE)
 		New("UIPadding", { PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 12) }, box)
 		box.FocusLost:Connect(function() if cb then Safe("Input:" .. placeholder, cb, box.Text) end end)
@@ -757,6 +820,197 @@ local function RandomAnime()
 	end)
 end
 
+------------------------------------------------------------------ TIỆN ÍCH GAME
+local Util = {}
+local RadarDots = {}
+do
+	local LightBackup, AtmoBackup, PostBackup = {}, {}, {}
+	local BRIGHT = Color3.fromRGB(178, 178, 178)
+
+	function Util.ApplyLighting()
+		local W, touched = State.World, {}
+		local function Mod(k, v)
+			touched[k] = true
+			if LightBackup[k] == nil then LightBackup[k] = Lighting[k] end
+			if Lighting[k] ~= v then Lighting[k] = v end
+		end
+		if W.Fullbright then Mod("Brightness", 2) Mod("ClockTime", 14) Mod("GlobalShadows", false) Mod("Ambient", BRIGHT) Mod("OutdoorAmbient", BRIGHT) end
+		if W.FPSBoost then Mod("GlobalShadows", false) end
+		if W.NoFog then Mod("FogEnd", 1e6) Mod("FogStart", 1e6) end
+		for k, v in pairs(LightBackup) do
+			if not touched[k] then pcall(function() Lighting[k] = v end) LightBackup[k] = nil end
+		end
+		for _, ch in ipairs(Lighting:GetChildren()) do
+			if ch:IsA("Atmosphere") then
+				if W.NoFog then
+					if AtmoBackup[ch] == nil then AtmoBackup[ch] = ch.Density end
+					if ch.Density ~= 0 then ch.Density = 0 end
+				elseif AtmoBackup[ch] ~= nil then ch.Density = AtmoBackup[ch] AtmoBackup[ch] = nil end
+			elseif ch:IsA("PostEffect") then
+				if W.NoPost then
+					if PostBackup[ch] == nil then PostBackup[ch] = ch.Enabled end
+					if ch.Enabled then ch.Enabled = false end
+				elseif PostBackup[ch] ~= nil then ch.Enabled = PostBackup[ch] PostBackup[ch] = nil end
+			end
+		end
+	end
+
+	local zoomOrig
+	function Util.ApplyZoom()
+		if State.Zoom.Enabled then
+			if not zoomOrig then zoomOrig = { LocalPlayer.CameraMaxZoomDistance, LocalPlayer.CameraMinZoomDistance } end
+			LocalPlayer.CameraMaxZoomDistance = State.Zoom.Max
+			LocalPlayer.CameraMinZoomDistance = 0.5
+		elseif zoomOrig then
+			LocalPlayer.CameraMaxZoomDistance, LocalPlayer.CameraMinZoomDistance = zoomOrig[1], zoomOrig[2]
+			zoomOrig = nil
+		end
+	end
+
+	local gravOrig
+	function Util.ApplyGravity()
+		if State.Grav.Enabled then
+			if not gravOrig then gravOrig = Workspace.Gravity end
+			Workspace.Gravity = State.Grav.Value
+		elseif gravOrig then
+			Workspace.Gravity = gravOrig
+			gravOrig = nil
+		end
+	end
+
+	function Util.StopFly()
+		State.Fly.Enabled = false
+		local _, hum, hrp = GetChar()
+		if hum then pcall(function() hum.PlatformStand = false hum:ChangeState(Enum.HumanoidStateType.GettingUp) end) end
+		if hrp then hrp.AssemblyLinearVelocity = Vector3.zero end
+	end
+
+	function Util.SetSpectate(on)
+		State.Spectate = on
+		if not on then
+			local cam = Workspace.CurrentCamera
+			local _, hum = GetChar()
+			if cam and hum then cam.CameraSubject = hum end
+		end
+	end
+
+	function Util.TPToScreenPoint(pt)
+		local cam = Workspace.CurrentCamera
+		local char, _, hrp = GetChar()
+		if not (cam and char and hrp) then return end
+		local ray = cam:ViewportPointToRay(pt.X, pt.Y)
+		local rp = RaycastParams.new()
+		rp.FilterType = Enum.RaycastFilterType.Exclude
+		rp.FilterDescendantsInstances = { char }
+		local hit = Workspace:Raycast(ray.Origin, ray.Direction * 2000, rp)
+		if hit then hrp.CFrame = CFrame.new(hit.Position + Vector3.new(0, 3, 0)) end
+	end
+
+	function Util.TPToTarget()
+		local plr = State.Target
+		if not (plr and plr.Parent) then return end
+		local _, _, mr = GetChar()
+		local _, th, tr = GetChar(plr)
+		if mr and th and th.Health > 0 and tr then mr.CFrame = tr.CFrame * CFrame.new(0, 0, 3) end
+	end
+
+	function Util.Reset()
+		local W = State.World
+		W.Fullbright, W.NoFog, W.NoPost, W.FPSBoost = false, false, false, false
+		pcall(Util.ApplyLighting)
+		local cam = Workspace.CurrentCamera
+		if State.FOV.Enabled and cam then cam.FieldOfView = State.FOV.Orig end
+		State.FOV.Enabled, State.Zoom.Enabled, State.Grav.Enabled = false, false, false
+		pcall(Util.ApplyZoom)
+		pcall(Util.ApplyGravity)
+		pcall(Util.StopFly)
+		pcall(Util.SetSpectate, false)
+	end
+
+	-- Tâm ngắm tùy chỉnh
+	local Cross = New("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(0, 0), BackgroundTransparency = 1, Visible = false, ZIndex = 4 }, ScreenGui)
+	local bars = {}
+	for i = 1, 4 do bars[i] = New("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), BorderSizePixel = 0, ZIndex = 4 }, Cross) end
+	local dot = New("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(3, 3), BorderSizePixel = 0, ZIndex = 4 }, Cross)
+	Round(dot, 2)
+	function Util.RedrawCrosshair()
+		local c = State.Crosshair
+		Cross.Visible = c.Enabled
+		local l, g, t = c.Size, c.Gap, c.Thick
+		bars[1].Size, bars[1].Position = UDim2.fromOffset(t, l), UDim2.fromOffset(0, -(g + l / 2))
+		bars[2].Size, bars[2].Position = UDim2.fromOffset(t, l), UDim2.fromOffset(0, g + l / 2)
+		bars[3].Size, bars[3].Position = UDim2.fromOffset(l, t), UDim2.fromOffset(-(g + l / 2), 0)
+		bars[4].Size, bars[4].Position = UDim2.fromOffset(l, t), UDim2.fromOffset(g + l / 2, 0)
+		dot.Visible = c.Dot
+	end
+	OnTheme(function(p) for _, b in ipairs(bars) do b.BackgroundColor3 = p end dot.BackgroundColor3 = p end)
+	Util.RedrawCrosshair()
+
+	-- Radar
+	local Radar = New("Frame", { Size = UDim2.fromOffset(150, 150), Position = UDim2.new(1, -166, 0, 56), BackgroundColor3 = BG_DARK, BackgroundTransparency = 0.3, Visible = false, ZIndex = 4 }, ScreenGui)
+	Round(Radar, 75)
+	local radarStroke = Stroke(Radar, 1.6, State.Primary)
+	OnTheme(function(p) radarStroke.Color = p end)
+	New("Frame", { Size = UDim2.new(1, 0, 0, 1), Position = UDim2.fromScale(0, 0.5), BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.85, BorderSizePixel = 0, ZIndex = 5 }, Radar)
+	New("Frame", { Size = UDim2.new(0, 1, 1, 0), Position = UDim2.fromScale(0.5, 0), BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.85, BorderSizePixel = 0, ZIndex = 5 }, Radar)
+	local me = New("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(7, 7), BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0, ZIndex = 6 }, Radar)
+	Round(me, 4)
+	MakeDraggable(Radar, Radar)
+
+	local function UpdateRadar(cam)
+		if not (State.Radar.Enabled and State.Unlocked) then Radar.Visible = false return end
+		Radar.Visible = true
+		local _, _, myHRP = GetChar(LocalPlayer)
+		local R, range = 71, State.Radar.Range
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if plr ~= LocalPlayer then
+				local d = RadarDots[plr]
+				if not d then
+					d = New("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(6, 6), BorderSizePixel = 0, ZIndex = 6 }, Radar)
+					Round(d, 3)
+					RadarDots[plr] = d
+				end
+				local _, hum, hrp = GetChar(plr)
+				if myHRP and hum and hum.Health > 0 and hrp then
+					local rel = cam.CFrame:VectorToObjectSpace(hrp.Position - myHRP.Position)
+					local mag = math.sqrt(rel.X * rel.X + rel.Z * rel.Z)
+					local k = math.min(1, range / math.max(mag, 0.001))
+					d.Position = UDim2.new(0.5, rel.X * k / range * R, 0.5, rel.Z * k / range * R)
+					d.BackgroundColor3 = IsSameTeam(plr) and Color3.fromRGB(60, 255, 120) or Color3.fromRGB(255, 60, 80)
+					d.Visible = true
+				else
+					d.Visible = false
+				end
+			end
+		end
+	end
+
+	-- Watermark FPS / Ping
+	local Mark = New("TextLabel", { Position = UDim2.fromOffset(12, 10), Size = UDim2.fromOffset(310, 26), BackgroundColor3 = BG_DARK, BackgroundTransparency = 0.25, Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Color3.new(1, 1, 1), Text = "", Visible = false, ZIndex = 4 }, ScreenGui)
+	Round(Mark, 10)
+	local markStroke = Stroke(Mark, 1.4, State.Primary)
+	OnTheme(function(p) markStroke.Color = p end)
+
+	local acc, lightAcc, fps = 0, 0, 60
+	function Util.UpdateOverlays(cam, dt)
+		fps = fps + (1 / math.max(dt, 1e-4) - fps) * 0.1
+		acc, lightAcc = acc + dt, lightAcc + dt
+		UpdateRadar(cam)
+		Mark.Visible = State.Unlocked and State.Watermark
+		if acc >= 0.5 then
+			acc = 0
+			local ping = 0
+			pcall(function() ping = math.floor(StatsService.Network.ServerStatsItem["Data Ping"]:GetValue()) end)
+			Mark.Text = string.format("CPZ  |  %d FPS  |  %d ms  |  %d người chơi", math.floor(fps), ping, #Players:GetPlayers())
+		end
+		if lightAcc >= 0.5 then
+			lightAcc = 0
+			local W = State.World
+			if W.Fullbright or W.NoFog or W.NoPost or W.FPSBoost then Util.ApplyLighting() end
+		end
+	end
+end
+
 ------------------------------------------------------------------ CÁC TAB
 local triggerCtl, autoHitCtl, waveCtl
 
@@ -786,6 +1040,13 @@ AimTab:Toggle("Ngắm vào đầu (tắt = ngắm thân)", true, function(v) Sta
 AimTab:Toggle("Chỉ khóa khi Shift Lock / Góc nhìn thứ nhất", true, function(v) State.Aim.OnlyLocked = v end)
 AimTab:Toggle("Bỏ qua đồng đội", true, function(v) State.Aim.TeamCheck = v end)
 AimTab:Toggle("Kiểm tra vật cản (không khóa xuyên tường)", true, function(v) State.Aim.WallCheck = v end)
+AimTab:Toggle("Chỉ khóa khi giữ chuột phải", false, function(v) State.Aim.HoldRMB = v end)
+AimTab:Slider("Dự đoán chuyển động mục tiêu (giây)", 0, 0.5, 0.01, 0, function(v) State.Aim.Predict = v end)
+local prioNames, prioBtn = { "Gần tâm ngắm nhất", "Gần bạn nhất", "Máu thấp nhất" }, nil
+prioBtn = AimTab:Button("Ưu tiên mục tiêu: " .. prioNames[1], function()
+	State.Aim.Priority = State.Aim.Priority % 3 + 1
+	prioBtn.Text = "Ưu tiên mục tiêu: " .. prioNames[State.Aim.Priority]
+end)
 
 -- 3) TỰ ĐỘNG
 local AutoTab = CreateTab("Tự Động")
@@ -809,6 +1070,7 @@ ESPTab:Toggle("Kiểu box góc (tắt = box đầy đủ)", true, function(v) St
 ESPTab:Toggle("Đường kẻ (Tracer)", true, function(v) State.ESP.Tracer = v end)
 ESPTab:Toggle("Hiện tên / máu / khoảng cách", true, function(v) State.ESP.Tag = v end)
 ESPTab:Toggle("Thanh máu", true, function(v) State.ESP.Health = v end)
+ESPTab:Toggle("Khung xương (Skeleton)", false, function(v) State.ESP.Skeleton = v end)
 ESPTab:Toggle("Bỏ qua đồng đội", true, function(v) State.ESP.TeamCheck = v end)
 ESPTab:Label("Khoảng cách ESP (studs)")
 ESPTab:Slider("Khoảng cách tối thiểu", 0, 500, 10, 0, function(v) State.ESP.Min = math.min(v, State.ESP.Max) end)
@@ -820,10 +1082,12 @@ TPTab:Label("Dịch Chuyển Ra Sau Lưng Mục Tiêu")
 TPTab:Slider("Khoảng cách sau lưng (studs)", 1.5, 15, 0.5, 4, function(v) State.TPDist = v end)
 local SelLabel = New("TextLabel", { Size = UDim2.new(1, 0, 0, 30), BackgroundColor3 = ROW_BG, BackgroundTransparency = 0.06, Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = State.Primary, Text = "Mục tiêu: chưa chọn", ZIndex = 8 }, TPTab.Page)
 Round(SelLabel, 12)
+Panel(SelLabel, 0.06)
 Stroke(SelLabel, 1.1, ROW_STROKE)
 OnTheme(function(p) SelLabel.TextColor3 = p end)
 local ListFrame = New("Frame", { Size = UDim2.new(1, 0, 0, 160), BackgroundColor3 = Color3.fromRGB(12, 16, 30), BackgroundTransparency = 0.06, BorderSizePixel = 0, ZIndex = 8 }, TPTab.Page)
 Round(ListFrame, 12)
+Panel(ListFrame, 0.06)
 Stroke(ListFrame, 1.1, ROW_STROKE)
 local PScroll = New("ScrollingFrame", { Size = UDim2.new(1, -10, 1, -10), Position = UDim2.new(0, 5, 0, 5), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 3, CanvasSize = UDim2.new(), ZIndex = 9 }, ListFrame)
 local PLayout = New("UIListLayout", { Padding = UDim.new(0, 5), SortOrder = Enum.SortOrder.LayoutOrder }, PScroll)
@@ -837,6 +1101,7 @@ local function RefreshPlayerList()
 			local sel = State.Target == plr
 			local b = New("TextButton", { Size = UDim2.new(1, 0, 0, 30), BackgroundColor3 = sel and State.Primary or Color3.fromRGB(20, 26, 46), Text = plr.DisplayName .. " (@" .. plr.Name .. ")", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = sel and Color3.fromRGB(8, 11, 20) or Color3.new(1, 1, 1), TextTruncate = Enum.TextTruncate.AtEnd, AutoButtonColor = false, ZIndex = 10 }, PScroll)
 			Round(b, 10)
+			Panel(b, 0)
 			PButtons[plr] = b
 			b.MouseButton1Click:Connect(function()
 				State.Target = plr
@@ -851,6 +1116,34 @@ local function RefreshPlayerList()
 end
 TPTab:Button("Làm mới danh sách người chơi", RefreshPlayerList)
 TPTab:Button("Dịch chuyển ra sau lưng mục tiêu", function() if State.Target and State.Target.Parent then TeleportBehind(State.Target) end end)
+
+local lockCtl, orbitCtl
+TPTab:Label("Bám Sau Lưng (Lock Behind)")
+lockCtl = TPTab:Toggle("Bật bám sau lưng mục tiêu", false, function(v)
+	if v then
+		State.Follow.Mode = "Lock"
+		orbitCtl:Set(false, true)
+	elseif State.Follow.Mode == "Lock" then
+		State.Follow.Mode = "None"
+	end
+end)
+TPTab:Slider("Khoảng cách sau lưng (studs)", 1.5, 25, 0.5, 4, function(v) State.Follow.Dist = v end)
+TPTab:Slider("Độ cao so với mục tiêu", -5, 15, 0.5, 0, function(v) State.Follow.Height = v end)
+TPTab:Slider("Tốc độ bám (cao = dính chặt)", 1, 40, 1, 15, function(v) State.Follow.Speed = v end)
+
+TPTab:Label("Orbit (Xoay Vòng Quanh Mục Tiêu)")
+orbitCtl = TPTab:Toggle("Bật Orbit quanh mục tiêu", false, function(v)
+	if v then
+		State.Follow.Mode = "Orbit"
+		lockCtl:Set(false, true)
+	elseif State.Follow.Mode == "Orbit" then
+		State.Follow.Mode = "None"
+	end
+end)
+TPTab:Slider("Bán kính Orbit (studs)", 2, 40, 0.5, 8, function(v) State.Follow.Radius = v end)
+TPTab:Slider("Tốc độ xoay (độ/giây)", 10, 720, 10, 120, function(v) State.Follow.OrbitSpeed = v end)
+TPTab:Slider("Độ cao Orbit so với mục tiêu", -5, 20, 0.5, 0, function(v) State.Follow.OrbitHeight = v end)
+TPTab:Toggle("Đảo chiều xoay", false, function(v) State.Follow.Dir = v and -1 or 1 end)
 
 -- 6) DI CHUYỂN & PHÍM TẮT
 local MoveTab = CreateTab("Di Chuyển & Phím")
@@ -885,6 +1178,15 @@ end)
 local jumpSl = MoveTab:Slider("Sức nhảy (JumpPower)", 50, 250, 5, 80, function(v) State.Jump.Value = v end)
 MoveTab:Button("Đặt lại sức nhảy mặc định", function()
 	jumpTog:Set(false) jumpSl:Set(50, true) State.Jump.Value = 50
+end)
+MoveTab:Label("Anti Void (Chống Rơi Xuống Vực)")
+MoveTab:Toggle("Bật Anti Void (tự về chỗ đứng an toàn gần nhất)", false, function(v)
+	State.AntiVoid.Enabled = v
+end)
+MoveTab:Slider("Kích hoạt khi cách đáy void (studs)", 20, 300, 10, 80, function(v) State.AntiVoid.Margin = v end)
+MoveTab:Button("Đặt điểm an toàn tại vị trí hiện tại", function()
+	local _, _, hrp = GetChar()
+	if hrp then State.AntiVoid.Safe = hrp.CFrame + Vector3.new(0, 3, 0) end
 end)
 MoveTab:Label("Tiện Ích")
 MoveTab:Button("Tải Infinite Yield", function()
@@ -921,8 +1223,73 @@ ThemeTab:Button("Anime ngẫu nhiên (Wallhaven)", RandomAnime)
 ThemeTab:Button("Cyberpunk neon", function() WallpaperFromUrl("https://images.unsplash.com/photo-1509198397868-475647b2a1e5?w=800", "bg_neon") end)
 ThemeTab:Button("Phong cảnh đêm", function() WallpaperFromUrl("https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=800", "bg_night") end)
 ThemeTab:Slider("Độ mờ của ảnh nền", 0, 0.9, 0.05, 0.55, function(v) State.BGTransparency = v Wallpaper.ImageTransparency = v end)
+ThemeTab:Slider("Độ mờ của các hộp (không ảnh hưởng chữ)", 0, 0.9, 0.05, 0, function(v) State.PanelFade = v ApplyPanelFade() end)
 ThemeTab:Slider("Độ tối lớp phủ (dễ đọc chữ)", 0.1, 0.85, 0.05, 0.45, function(v) State.Overlay = v Dim.BackgroundTransparency = v end)
 ThemeTab:Button("Xóa hình nền", function() ApplyWallpaper("") end)
+
+-- 7b) HÌNH ẢNH GAME
+local VisTab = CreateTab("Hình Ảnh Game")
+VisTab:Label("Ánh Sáng & Tầm Nhìn")
+VisTab:Toggle("Fullbright (sáng rõ mọi nơi)", false, function(v) State.World.Fullbright = v Util.ApplyLighting() end)
+VisTab:Toggle("Xóa sương mù", false, function(v) State.World.NoFog = v Util.ApplyLighting() end)
+VisTab:Toggle("Tắt hiệu ứng hậu kỳ (Bloom, Blur...)", false, function(v) State.World.NoPost = v Util.ApplyLighting() end)
+VisTab:Toggle("Tăng FPS (tắt đổ bóng)", false, function(v) State.World.FPSBoost = v Util.ApplyLighting() end)
+VisTab:Label("Camera")
+VisTab:Toggle("Chỉnh góc nhìn (FOV)", false, function(v)
+	local cam = Workspace.CurrentCamera
+	if v and cam then State.FOV.Orig = cam.FieldOfView end
+	State.FOV.Enabled = v
+	if not v and cam then cam.FieldOfView = State.FOV.Orig end
+end)
+VisTab:Slider("Giá trị FOV", 40, 120, 1, 90, function(v) State.FOV.Value = v end)
+VisTab:Toggle("Mở rộng khoảng cách zoom camera", false, function(v) State.Zoom.Enabled = v Util.ApplyZoom() end)
+VisTab:Slider("Zoom tối đa (studs)", 20, 1000, 10, 128, function(v) State.Zoom.Max = v Util.ApplyZoom() end)
+VisTab:Label("Tâm Ngắm Tùy Chỉnh")
+VisTab:Toggle("Hiện tâm ngắm giữa màn hình", false, function(v) State.Crosshair.Enabled = v Util.RedrawCrosshair() end)
+VisTab:Slider("Độ dài tâm", 2, 30, 1, 8, function(v) State.Crosshair.Size = v Util.RedrawCrosshair() end)
+VisTab:Slider("Khoảng hở giữa tâm", 0, 20, 1, 4, function(v) State.Crosshair.Gap = v Util.RedrawCrosshair() end)
+VisTab:Slider("Độ dày nét", 1, 6, 1, 2, function(v) State.Crosshair.Thick = v Util.RedrawCrosshair() end)
+VisTab:Toggle("Chấm giữa tâm", true, function(v) State.Crosshair.Dot = v Util.RedrawCrosshair() end)
+VisTab:Label("Radar & Thông Tin")
+VisTab:Toggle("Bật Radar (kéo để di chuyển)", false, function(v) State.Radar.Enabled = v end)
+VisTab:Slider("Tầm Radar (studs)", 50, 600, 10, 200, function(v) State.Radar.Range = v end)
+VisTab:Toggle("Hiện FPS / Ping / số người chơi", true, function(v) State.Watermark = v end)
+
+-- 7c) TIỆN ÍCH
+local UtilTab = CreateTab("Tiện Ích")
+UtilTab:Label("Bay (Fly)")
+local flyCtl = UtilTab:Toggle("Bật Bay (Space lên, Ctrl xuống)", false, function(v)
+	if v then State.Fly.Enabled = true else Util.StopFly() end
+end)
+UtilTab:Slider("Tốc độ bay", 10, 250, 5, 60, function(v) State.Fly.Speed = v end)
+UtilTab:Label("Nhảy & Trọng Lực")
+UtilTab:Toggle("Nhảy vô hạn (Infinite Jump)", false, function(v) State.InfJump = v end)
+UtilTab:Toggle("Bunny Hop (giữ Space để nhảy liên tục)", false, function(v) State.Bhop = v end)
+UtilTab:Toggle("Chỉnh trọng lực", false, function(v) State.Grav.Enabled = v Util.ApplyGravity() end)
+UtilTab:Slider("Giá trị trọng lực (mặc định 196.2)", 0, 400, 5, 196, function(v) State.Grav.Value = v Util.ApplyGravity() end)
+UtilTab:Label("Dịch Chuyển Nhanh")
+UtilTab:Toggle("Ctrl + Click chuột để dịch chuyển", false, function(v) State.ClickTP = v end)
+UtilTab:Button("Dịch chuyển tới điểm giữa màn hình", function()
+	local cam = Workspace.CurrentCamera
+	if cam then Util.TPToScreenPoint(Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y / 2)) end
+end)
+UtilTab:Button("Dịch chuyển tới mục tiêu đã chọn", function() Util.TPToTarget() end)
+for i = 1, 3 do
+	UtilTab:Button("Lưu điểm " .. i .. " tại vị trí hiện tại", function()
+		local _, _, hrp = GetChar()
+		if hrp then State.Waypoints[i] = hrp.CFrame end
+	end)
+	UtilTab:Button("Dịch chuyển tới điểm " .. i, function()
+		local _, _, hrp = GetChar()
+		if hrp and State.Waypoints[i] then hrp.CFrame = State.Waypoints[i] end
+	end)
+end
+UtilTab:Label("Quan Sát & Khác")
+UtilTab:Toggle("Quan sát mục tiêu đã chọn (Spectate)", false, function(v) Util.SetSpectate(v) end)
+UtilTab:Toggle("Chống AFK (không bị kick khi đứng yên)", false, function(v) State.AntiAFK = v end)
+UtilTab:Label("Phím Tắt Bổ Sung")
+UtilTab:Input("Phím Bật/Tắt Bay", "X", function(t) State.Keys.Fly = ParseKeyCode(t, State.Keys.Fly) end)
+UtilTab:Input("Phím Tắt Khẩn Cấp (tắt hết chức năng)", "End", function(t) State.Keys.Panic = ParseKeyCode(t, State.Keys.Panic) end)
 
 -- 8) CHẨN ĐOÁN & SỬA LỖI
 local DiagTab = CreateTab("Chẩn Đoán & Sửa Lỗi")
@@ -1023,6 +1390,39 @@ DiagTab:Button("Khôi phục toàn bộ hitbox về gốc", function()
 end)
 DiagTab:Button("Đặt lại vị trí menu", function() MainFrame.Position = UDim2.fromScale(0.5, 0.5) ToggleBtn.Position = UDim2.new(0, 16, 0.5, -27) end)
 
+-- 9) CẤU HÌNH
+local CfgTab = CreateTab("Cấu Hình")
+CfgTab:Label("Lưu / Tải Cài Đặt")
+local cfgInfo = CfgTab:Info("Lưu lại mọi công tắc và thanh trượt để dùng lần sau (cần executor hỗ trợ writefile/readfile).")
+local CONFIG_FILE = "CPZ_Config.json"
+
+local function Panic()
+	for _, r in ipairs(Registry) do
+		if r.Kind == "T" and not r.Default and r.Ctl.Get() then r.Ctl:Set(false) end
+	end
+end
+
+CfgTab:Button("Lưu cấu hình hiện tại", function()
+	if type(writefile) ~= "function" then cfgInfo:SetText("Executor không hỗ trợ writefile.") return end
+	local data = {}
+	for _, r in ipairs(Registry) do data[r.Key] = r.Ctl.Get() end
+	local ok, err = pcall(function() writefile(CONFIG_FILE, HttpService:JSONEncode(data)) end)
+	cfgInfo:SetText(ok and ("Đã lưu " .. #Registry .. " mục vào " .. CONFIG_FILE) or ("Lưu thất bại: " .. tostring(err)))
+end)
+CfgTab:Button("Tải cấu hình đã lưu", function()
+	if type(readfile) ~= "function" or type(isfile) ~= "function" or not isfile(CONFIG_FILE) then cfgInfo:SetText("Chưa có file cấu hình để tải.") return end
+	local ok, data = pcall(function() return HttpService:JSONDecode(readfile(CONFIG_FILE)) end)
+	if not (ok and type(data) == "table") then cfgInfo:SetText("File cấu hình bị lỗi.") return end
+	local n = 0
+	for _, r in ipairs(Registry) do
+		local v = data[r.Key]
+		if (r.Kind == "T" and type(v) == "boolean") or (r.Kind == "S" and type(v) == "number") then r.Ctl:Set(v) n = n + 1 end
+	end
+	cfgInfo:SetText("Đã tải " .. n .. " mục từ cấu hình.")
+end)
+CfgTab:Label("An Toàn")
+CfgTab:Button("TẮT KHẨN CẤP: tắt hết mọi chức năng", function() Panic() cfgInfo:SetText("Đã tắt toàn bộ chức năng đang bật.") end)
+
 ------------------------------------------------------------------ SỰ KIỆN
 RefreshPlayerList()
 local function HookPlayer(plr)
@@ -1037,6 +1437,7 @@ for _, plr in ipairs(Players:GetPlayers()) do HookPlayer(plr) end
 Track(Players.PlayerAdded:Connect(function(plr) HookPlayer(plr) RefreshPlayerList() end))
 Track(Players.PlayerRemoving:Connect(function(plr)
 	RemoveEntry(plr) RemoveHighlight(plr)
+	if RadarDots[plr] then RadarDots[plr]:Destroy() RadarDots[plr] = nil end
 	if State.Target == plr then State.Target = nil SelLabel.Text = "Mục tiêu: chưa chọn" end
 	RefreshPlayerList()
 end))
@@ -1047,7 +1448,9 @@ Track(UserInputService.InputBegan:Connect(function(inp)
 	if k == State.Keys.UI then SetHubVisible(not isOpen)
 	elseif k == State.Keys.TP then if State.Target and State.Target.Parent then TeleportBehind(State.Target) end
 	elseif k == State.Keys.Trigger then triggerCtl:Set(not triggerCtl:Get())
-	elseif k == State.Keys.AutoHit then autoHitCtl:Set(not autoHitCtl:Get()) end
+	elseif k == State.Keys.AutoHit then autoHitCtl:Set(not autoHitCtl:Get())
+	elseif k == State.Keys.Fly then flyCtl:Set(not flyCtl:Get())
+	elseif k == State.Keys.Panic then Panic() end
 end))
 
 local function OverHub(pt)
@@ -1102,6 +1505,22 @@ local function UpdateESP(cam, vp)
 						e.HpFill.BackgroundColor3 = Color3.fromRGB(255, 50, 70):Lerp(Color3.fromRGB(60, 255, 120), ratio)
 						e.HpBg.Visible = true
 					else e.HpBg.Visible = false end
+
+					if cfg.Skeleton then
+						local bones = hum.RigType == Enum.HumanoidRigType.R15 and BONES15 or BONES6
+						for i, b in ipairs(bones) do
+							local fr, a, c = e.Bones[i], char:FindFirstChild(b[1]), char:FindFirstChild(b[2])
+							if fr and a and c then
+								local s1, s2 = cam:WorldToViewportPoint(a.Position), cam:WorldToViewportPoint(c.Position)
+								if s1.Z > 0 and s2.Z > 0 then
+									PositionTracer(fr, Vector2.new(s1.X, s1.Y), Vector2.new(s2.X, s2.Y), 1.4, State.Primary)
+								else fr.Visible = false end
+							elseif fr then fr.Visible = false end
+						end
+						for i = #bones + 1, #e.Bones do e.Bones[i].Visible = false end
+					else
+						for _, fr in ipairs(e.Bones) do fr.Visible = false end
+					end
 				else
 					e.Container.Visible = false
 				end
@@ -1136,7 +1555,7 @@ local function Frame(dt)
 	FOVCircle.Visible = State.Unlocked and State.Aim.Enabled and State.Aim.ShowFOV
 
 	hbAcc = hbAcc + dt
-	if hbAcc >= 0.2 then
+	if hbAcc >= 0.25 then
 		hbAcc = 0
 		RefreshAllHitboxes()
 	end
@@ -1176,6 +1595,7 @@ local function Frame(dt)
 		end
 	end
 
+	Util.UpdateOverlays(cam, dt)
 	UpdateESP(cam, vp)
 end
 
@@ -1196,6 +1616,103 @@ Track(RunService.Heartbeat:Connect(function()
 		end
 		if State.Speed.Enabled then hum.WalkSpeed = State.Speed.Value end
 		if State.Jump.Enabled then hum.UseJumpPower = true hum.JumpPower = State.Jump.Value end
+
+		local av = State.AntiVoid
+		if av.Enabled then
+			local hrp = char:FindFirstChild("HumanoidRootPart")
+			if hrp then
+				local destroyY = Workspace.FallenPartsDestroyHeight
+				local voidY = destroyY + av.Margin
+				if destroyY < -5000 then voidY = (av.Safe and av.Safe.Position.Y or hrp.Position.Y) - 400 end
+				if hum.FloorMaterial ~= Enum.Material.Air and hum.Health > 0 and hrp.Position.Y > voidY + 20 then
+					av.Safe = hrp.CFrame + Vector3.new(0, 3, 0)
+				elseif hrp.Position.Y < voidY and av.Safe then
+					hrp.AssemblyLinearVelocity = Vector3.zero
+					hrp.AssemblyAngularVelocity = Vector3.zero
+					hrp.CFrame = av.Safe
+				end
+			end
+		end
+	end)
+end))
+
+Track(LocalPlayer.CharacterAdded:Connect(function() State.AntiVoid.Safe = nil end))
+
+Track(UserInputService.JumpRequest:Connect(function()
+	if State.InfJump and State.Unlocked then
+		local _, h = GetChar()
+		if h then h:ChangeState(Enum.HumanoidStateType.Jumping) end
+	end
+end))
+
+local VirtualUser
+pcall(function() VirtualUser = game:GetService("VirtualUser") end)
+Track(LocalPlayer.Idled:Connect(function()
+	if State.AntiAFK and VirtualUser then
+		pcall(function() VirtualUser:CaptureController() VirtualUser:ClickButton2(Vector2.new()) end)
+	end
+end))
+
+Track(UserInputService.InputBegan:Connect(function(inp, gp)
+	if gp or not State.Unlocked or not State.ClickTP then return end
+	if inp.UserInputType == Enum.UserInputType.MouseButton1 and UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then
+		Util.TPToScreenPoint(UserInputService:GetMouseLocation())
+	end
+end))
+
+Track(RunService.Heartbeat:Connect(function()
+	if not State.Alive or not State.Unlocked then return end
+	Safe("Utility", function()
+		local _, hum, hrp = GetChar()
+		local cam = Workspace.CurrentCamera
+		if not (hum and hrp and cam) then return end
+		if State.Fly.Enabled then
+			local lv = cam.CFrame:VectorToObjectSpace(hum.MoveDirection)
+			local dir = cam.CFrame.LookVector * -lv.Z + cam.CFrame.RightVector * lv.X
+			local up = (UserInputService:IsKeyDown(Enum.KeyCode.Space) and 1 or 0) - (UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) and 1 or 0)
+			if up == 0 and hum.Jump then up = 1 end
+			hum.PlatformStand = true
+			hrp.AssemblyLinearVelocity = (dir + Vector3.new(0, up, 0)) * State.Fly.Speed
+		end
+		if State.Bhop and UserInputService:IsKeyDown(Enum.KeyCode.Space) and hum.FloorMaterial ~= Enum.Material.Air then
+			hum:ChangeState(Enum.HumanoidStateType.Jumping)
+		end
+	end)
+end))
+
+RunService:BindToRenderStep("CPZ_Cam", Enum.RenderPriority.Camera.Value + 2, function()
+	if not State.Alive then return end
+	Safe("Camera", function()
+		local cam = Workspace.CurrentCamera
+		if not cam then return end
+		if State.FOV.Enabled then cam.FieldOfView = State.FOV.Value end
+		if State.Spectate then
+			local plr = State.Target
+			local _, th = GetChar(plr and plr.Parent and plr or nil)
+			if plr and plr.Parent and th and cam.CameraSubject ~= th then cam.CameraSubject = th end
+		end
+	end)
+end)
+
+Track(RunService.Heartbeat:Connect(function(dt)
+	if not State.Alive or not State.Unlocked or State.Follow.Mode == "None" then return end
+	Safe("Follow", function()
+		local f, plr = State.Follow, State.Target
+		if not (plr and plr.Parent) then return end
+		local _, mh, mr = GetChar(LocalPlayer)
+		local tc, th, tr = GetChar(plr)
+		if not (mh and mh.Health > 0 and mr and tc and th and th.Health > 0 and tr) then return end
+		if f.Mode == "Lock" then
+			local back = tr.Position - tr.CFrame.LookVector * f.Dist + Vector3.new(0, f.Height, 0)
+			local desired = CFrame.lookAt(back, tr.Position)
+			mr.CFrame = mr.CFrame:Lerp(desired, 1 - math.exp(-f.Speed * dt))
+		else
+			f.Angle = (f.Angle + math.rad(f.OrbitSpeed) * f.Dir * dt) % (math.pi * 2)
+			local pos = tr.Position + Vector3.new(math.cos(f.Angle) * f.Radius, f.OrbitHeight, math.sin(f.Angle) * f.Radius)
+			mr.CFrame = CFrame.lookAt(pos, tr.Position)
+		end
+		mr.AssemblyLinearVelocity = Vector3.zero
+		mr.AssemblyAngularVelocity = Vector3.zero
 	end)
 end))
 
@@ -1205,6 +1722,8 @@ _G.PvPAssistShutdown = function()
 	if not State.Alive then return end
 	State.Alive = false
 	pcall(function() RunService:UnbindFromRenderStep("CPZ_AimLock") end)
+	pcall(function() RunService:UnbindFromRenderStep("CPZ_Cam") end)
+	pcall(Util.Reset)
 	for _, c in ipairs(State.Conns) do pcall(function() c:Disconnect() end) end
 	State.Conns = {}
 	State.Head.Enabled, State.Body.Enabled = false, false
