@@ -40,13 +40,13 @@ local BG_DARK, ROW_BG, ROW_STROKE = Color3.fromRGB(10, 12, 24), Color3.fromRGB(1
 ------------------------------------------------------------------ TRẠNG THÁI
 local State = {
 	Alive = true, Unlocked = false, Conns = {}, Guis = {}, Errors = {}, ErrorSeen = {},
-	Head = { Enabled = false, Size = 6, Highlight = true, TeamCheck = true, ShowBox = true },
-	Body = { Enabled = false, Size = 5, Highlight = true, TeamCheck = true, ShowBox = true },
+	Head = { Enabled = false, Size = 6, Highlight = true, TeamCheck = true, ShowBox = true, Safe = false },
+	Body = { Enabled = false, Size = 5, Highlight = true, TeamCheck = true, ShowBox = true, Safe = true },
 	Trigger = { Enabled = false, TeamCheck = true, Delay = 0.05, Last = 0 },
 	AutoHit = { Enabled = false, TeamCheck = true, Range = 12, Delay = 0.08, Last = 0 },
 	Aim = { Enabled = false, ShowFOV = true, Radius = 150, TeamCheck = true, WallCheck = true, Smooth = 0.25, OnlyLocked = true, AimHead = true, Predict = 0, Priority = 1, HoldRMB = false },
 	ESP = { Enabled = false, Highlight = true, CharBox = true, Corner = true, Tracer = true, Tag = true, Health = true, Skeleton = false, TeamCheck = true, Min = 0, Max = 900 },
-	Highlights = {}, GuiESP = {},
+	Highlights = {}, GuiESP = {}, Friends = {}, ProxyInChar = false,
 	World = { Fullbright = false, NoFog = false, NoPost = false, FPSBoost = false },
 	FOV = { Enabled = false, Value = 90, Orig = 70 }, Zoom = { Enabled = false, Max = 128 }, Grav = { Enabled = false, Value = 196.2 },
 	Fly = { Enabled = false, Speed = 60 }, InfJump = false, Bhop = false, AntiAFK = false, ClickTP = false, Spectate = false, Waypoints = {},
@@ -99,7 +99,10 @@ end
 
 local function IsSameTeam(plr)
 	if not plr or plr == LocalPlayer then return true end
+	if State.Friends[plr] then return true end -- đánh dấu thủ công
 	if LocalPlayer.Team and plr.Team then return LocalPlayer.Team == plr.Team end
+	local a, b = LocalPlayer:GetAttribute("Team"), plr:GetAttribute("Team") -- game tự quản lý đội bằng Attribute
+	if a ~= nil and b ~= nil then return a == b end
 	return false
 end
 
@@ -147,8 +150,8 @@ end
 
 ------------------------------------------------------------------ HITBOX (Đầu + Thân người thường)
 local HB = {
-	Head = { Cfg = State.Head, Cache = {}, Sel = "CPZ_HeadSel", Get = function(c) return c:FindFirstChild("Head") end },
-	Body = { Cfg = State.Body, Cache = {}, Sel = "CPZ_BodySel", Get = function(c) return c:FindFirstChild("HumanoidRootPart") end },
+	Head = { Cfg = State.Head, Cache = {}, Proxy = {}, Src = {}, ProxyName = "CPZ_HeadBox", Sel = "CPZ_HeadSel", Get = function(c) return c:FindFirstChild("Head") end },
+	Body = { Cfg = State.Body, Cache = {}, Proxy = {}, Src = {}, ProxyName = "CPZ_BodyBox", Sel = "CPZ_BodySel", Get = function(c) return c:FindFirstChild("HumanoidRootPart") end },
 }
 
 local function RealSize(part) -- kích thước THẬT của bộ phận (trước khi bị phóng to)
@@ -199,6 +202,48 @@ local function ApplyPart(part, on, size, highlight, cache, selName)
 	end
 end
 
+-- CHẾ ĐỘ AN TOÀN: không đổi kích thước part thật (HRP/Head) mà tạo 1 hộp ảo bám theo part đó.
+-- Đổi kích thước HRP của người khác có thể làm engine kẹt vị trí replicate -> họ bị "đơ" trên màn hình bạn.
+local ProxyFolder
+local function GetProxyFolder()
+	if not ProxyFolder or not ProxyFolder.Parent then
+		ProxyFolder = New("Folder", { Name = "CPZ_Proxies" }, Workspace.CurrentCamera or Workspace)
+	end
+	return ProxyFolder
+end
+
+local function DestroyProxy(hb, plr)
+	local px = hb.Proxy[plr]
+	if px then pcall(function() px:Destroy() end) end
+	hb.Proxy[plr], hb.Src[plr] = nil, nil
+end
+
+local function ApplyProxy(hb, plr, part, on)
+	if not on then DestroyProxy(hb, plr) return end
+	local sz = math.clamp(hb.Cfg.Size, 1, 25)
+	local want, wantT = Vector3.new(sz, sz, sz), hb.Cfg.Highlight and 0.65 or 1
+	local px = hb.Proxy[plr]
+	local parent = State.ProxyInChar and part.Parent or GetProxyFolder()
+	if not px or not px.Parent or px.Parent ~= parent then
+		DestroyProxy(hb, plr)
+		px = New("Part", {
+			Name = hb.ProxyName, Anchored = true, CanCollide = false, CanTouch = false, CanQuery = true, Massless = true,
+			CastShadow = false, Material = Enum.Material.SmoothPlastic, Color = State.Primary, Size = want, Transparency = wantT, CFrame = part.CFrame,
+		}, parent)
+		hb.Proxy[plr] = px
+	end
+	hb.Src[plr] = part
+	if px.Size ~= want then px.Size = want end
+	if px.Transparency ~= wantT then px.Transparency = wantT end
+	px.Color = State.Primary
+	px.CFrame = part.CFrame
+	local sel = px:FindFirstChild(hb.Sel)
+	if hb.Cfg.Highlight then
+		if not sel then sel = New("SelectionBox", { Name = hb.Sel, Adornee = px, LineThickness = 0.035, Transparency = 0.1 }, px) end
+		sel.Color3 = State.Primary
+	elseif sel then sel:Destroy() end
+end
+
 local function UpdateHitbox(kind, plr)
 	if plr == LocalPlayer then return end
 	local hb = HB[kind]
@@ -206,7 +251,34 @@ local function UpdateHitbox(kind, plr)
 	local part = char and hb.Get(char)
 	if not part then return end
 	local should = hb.Cfg.Enabled and hum and hum.Health > 0 and not (hb.Cfg.TeamCheck and IsSameTeam(plr))
-	ApplyPart(part, should, hb.Cfg.Size, hb.Cfg.Highlight, hb.Cache, hb.Sel)
+	if hb.Cfg.Safe then
+		if hb.Cache[part] then RestorePart(part, hb.Cache, hb.Sel) end -- trả part thật về nguyên bản
+		ApplyProxy(hb, plr, part, should)
+	else
+		if hb.Proxy[plr] then DestroyProxy(hb, plr) end
+		ApplyPart(part, should, hb.Cfg.Size, hb.Cfg.Highlight, hb.Cache, hb.Sel)
+	end
+end
+
+local function SyncProxies()
+	for _, hb in pairs(HB) do
+		for plr, px in pairs(hb.Proxy) do
+			local src = hb.Src[plr]
+			if px.Parent and src and src.Parent then
+				px.CFrame = src.CFrame
+			else
+				pcall(function() px:Destroy() end)
+				hb.Proxy[plr], hb.Src[plr] = nil, nil
+			end
+		end
+	end
+end
+
+local function ClearAllProxies()
+	for _, hb in pairs(HB) do
+		for plr in pairs(hb.Proxy) do DestroyProxy(hb, plr) end
+	end
+	if ProxyFolder then pcall(function() ProxyFolder:Destroy() end) ProxyFolder = nil end
 end
 
 local function RefreshAllHitboxes()
@@ -219,6 +291,9 @@ local function RefreshAllHitboxes()
 			if not part.Parent or not part:IsDescendantOf(Workspace) or not hb.Cfg.Enabled then
 				RestorePart(part, hb.Cache, hb.Sel)
 			end
+		end
+		for plr, px in pairs(hb.Proxy) do
+			if not hb.Cfg.Enabled or not plr.Parent or not px.Parent then DestroyProxy(hb, plr) end
 		end
 	end
 end
@@ -342,6 +417,17 @@ local BONES15 = {
 	{ "LowerTorso", "RightUpperLeg" }, { "RightUpperLeg", "RightLowerLeg" }, { "RightLowerLeg", "RightFoot" },
 }
 local BONES6 = { { "Head", "Torso" }, { "Torso", "Left Arm" }, { "Torso", "Right Arm" }, { "Torso", "Left Leg" }, { "Torso", "Right Leg" } }
+
+local function HitboxBox(kind, plr, part)
+	local hb = HB[kind]
+	if not (hb.Cfg.Enabled and hb.Cfg.ShowBox) then return end
+	if hb.Cfg.Safe then
+		local px = hb.Proxy[plr]
+		if px and px.Parent then return px.CFrame, px.Size end
+	elseif part and hb.Cache[part] then
+		return part.CFrame, part.Size
+	end
+end
 
 local function CreateEntry(plr)
 	if plr == LocalPlayer or State.GuiESP[plr] then return end
@@ -1022,12 +1108,15 @@ HitboxTab:Slider("Kích thước Hitbox Đầu", 2, 20, 0.5, 6, function(v) Stat
 HitboxTab:Toggle("Viền sáng Hitbox Đầu", true, function(v) State.Head.Highlight = v RefreshAllHitboxes() end)
 HitboxTab:Toggle("Bỏ qua đồng đội (Hitbox Đầu)", true, function(v) State.Head.TeamCheck = v RefreshAllHitboxes() end)
 HitboxTab:Toggle("Vẽ Box Hitbox Đầu trong ESP", true, function(v) State.Head.ShowBox = v end)
+HitboxTab:Toggle("Chế độ an toàn Đầu (hộp ảo, không đổi part thật)", false, function(v) State.Head.Safe = v RefreshAllHitboxes() end)
 HitboxTab:Label("Hitbox Thân (Người Bình Thường)")
 HitboxTab:Toggle("Bật Hitbox Thân", false, function(v) State.Body.Enabled = v RefreshAllHitboxes() end)
 HitboxTab:Slider("Kích thước Hitbox Thân", 2, 20, 0.5, 5, function(v) State.Body.Size = v RefreshAllHitboxes() end)
 HitboxTab:Toggle("Viền sáng Hitbox Thân", true, function(v) State.Body.Highlight = v RefreshAllHitboxes() end)
 HitboxTab:Toggle("Bỏ qua đồng đội (Hitbox Thân)", true, function(v) State.Body.TeamCheck = v RefreshAllHitboxes() end)
 HitboxTab:Toggle("Vẽ Box Hitbox Thân trong ESP", true, function(v) State.Body.ShowBox = v end)
+HitboxTab:Toggle("Chế độ an toàn Thân (hộp ảo, chống đơ người khác)", true, function(v) State.Body.Safe = v RefreshAllHitboxes() end)
+HitboxTab:Toggle("Gắn hộp ảo vào model nhân vật (dễ trúng hơn, có thể gây đơ)", false, function(v) State.ProxyInChar = v RefreshAllHitboxes() end)
 
 -- 2) KHÓA MỤC TIÊU
 local AimTab = CreateTab("Khóa Mục Tiêu")
@@ -1099,7 +1188,7 @@ local function RefreshPlayerList()
 	for _, plr in ipairs(Players:GetPlayers()) do
 		if plr ~= LocalPlayer then
 			local sel = State.Target == plr
-			local b = New("TextButton", { Size = UDim2.new(1, 0, 0, 30), BackgroundColor3 = sel and State.Primary or Color3.fromRGB(20, 26, 46), Text = plr.DisplayName .. " (@" .. plr.Name .. ")", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = sel and Color3.fromRGB(8, 11, 20) or Color3.new(1, 1, 1), TextTruncate = Enum.TextTruncate.AtEnd, AutoButtonColor = false, ZIndex = 10 }, PScroll)
+			local b = New("TextButton", { Size = UDim2.new(1, 0, 0, 30), BackgroundColor3 = sel and State.Primary or Color3.fromRGB(20, 26, 46), Text = (State.Friends[plr] and "[ĐỒNG ĐỘI] " or "") .. plr.DisplayName .. " (@" .. plr.Name .. ")", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = sel and Color3.fromRGB(8, 11, 20) or Color3.new(1, 1, 1), TextTruncate = Enum.TextTruncate.AtEnd, AutoButtonColor = false, ZIndex = 10 }, PScroll)
 			Round(b, 10)
 			Panel(b, 0)
 			PButtons[plr] = b
@@ -1115,6 +1204,13 @@ local function RefreshPlayerList()
 	end
 end
 TPTab:Button("Làm mới danh sách người chơi", RefreshPlayerList)
+TPTab:Button("Đánh dấu / bỏ đánh dấu mục tiêu là ĐỒNG ĐỘI", function()
+	local plr = State.Target
+	if not (plr and plr.Parent) then return end
+	State.Friends[plr] = (not State.Friends[plr]) or nil
+	RefreshPlayerList()
+	RefreshAllHitboxes()
+end)
 TPTab:Button("Dịch chuyển ra sau lưng mục tiêu", function() if State.Target and State.Target.Parent then TeleportBehind(State.Target) end end)
 
 local lockCtl, orbitCtl
@@ -1385,6 +1481,7 @@ DiagTab:Button("Khôi phục toàn bộ hitbox về gốc", function()
 	for _, hb in pairs(HB) do
 		for part in pairs(hb.Cache) do RestorePart(part, hb.Cache, hb.Sel) end
 	end
+	ClearAllProxies()
 	State.Head.Enabled, State.Body.Enabled = false, false
 	diagInfo:SetText("[XONG] Đã khôi phục hitbox. Hãy tắt công tắc Hitbox trong tab Hitbox nếu muốn bật lại.")
 end)
@@ -1479,12 +1576,14 @@ local function UpdateESP(cam, vp)
 					if cf then x, y, w, h = ProjectBox(cam, cf, size) end
 					if x and cfg.CharBox then e.Char:Show(x, y, w, h, State.Primary, cfg.Corner) else e.Char:Hide() end
 
-					if State.Head.Enabled and State.Head.ShowBox and head and HB.Head.Cache[head] then
-						local hx, hy, hw, hh = ProjectBox(cam, head.CFrame, head.Size)
+					local hcf, hsz = HitboxBox("Head", plr, head)
+					if hcf then
+						local hx, hy, hw, hh = ProjectBox(cam, hcf, hsz)
 						if hx then e.Head:Show(hx, hy, hw, hh, PINK, false) else e.Head:Hide() end
 					else e.Head:Hide() end
-					if State.Body.Enabled and State.Body.ShowBox and HB.Body.Cache[hrp] then
-						local bx, by, bw, bh = ProjectBox(cam, hrp.CFrame, hrp.Size)
+					local bcf, bsz = HitboxBox("Body", plr, hrp)
+					if bcf then
+						local bx, by, bw, bh = ProjectBox(cam, bcf, bsz)
 						if bx then e.Body:Show(bx, by, bw, bh, YELLOW, false) else e.Body:Hide() end
 					else e.Body:Hide() end
 
@@ -1595,6 +1694,7 @@ local function Frame(dt)
 		end
 	end
 
+	SyncProxies()
 	Util.UpdateOverlays(cam, dt)
 	UpdateESP(cam, vp)
 end
@@ -1730,6 +1830,7 @@ _G.PvPAssistShutdown = function()
 	for _, hb in pairs(HB) do
 		for part in pairs(hb.Cache) do RestorePart(part, hb.Cache, hb.Sel) end
 	end
+	ClearAllProxies()
 	for plr in pairs(State.GuiESP) do RemoveEntry(plr) end
 	for plr in pairs(State.Highlights) do RemoveHighlight(plr) end
 	local _, hum = GetChar()
